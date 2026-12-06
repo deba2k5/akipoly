@@ -34,6 +34,9 @@ services:
         value: https://akipoly-ten.vercel.app
       - key: ARC_NETWORK
         value: testnet
+      # The default public RPC (rpc.testnet.arc.io) rate-limits Render's shared IPs (429).
+      - key: ARC_RPC_URL
+        value: https://rpc.drpc.testnet.arc.io
       - key: VRF_ROUNDS_ADDRESS
         value: "0x8291a2dbdcc47606a05f1722a9ad6e958d7676b3"
       - key: VRF_COORDINATOR_ADDRESS
