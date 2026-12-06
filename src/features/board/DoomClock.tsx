@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ASSEMBLE_COST, ASSEMBLE_LIMIT, CLOCK_START, DOOM_EVENT_AT } from '../../../backend/src/shared/board';
+import { ASSEMBLE_COST, ASSEMBLE_LIMIT, CLOCK_START, DOOM_EVENT_AT, GAME_ROUNDS } from '../../../backend/src/shared/board';
 import type { GameState } from '../../../backend/src/shared/protocol';
 
 interface Props {
@@ -8,7 +8,7 @@ interface Props {
   onAssemble: () => void;
 }
 
-/** Baron Dread's countdown: 12 blocks, one burns out per round. */
+/** Baron Dread's countdown: one block burns out per round. */
 export default function DoomClock({ board, canAssemble, onAssemble }: Props) {
   const [shake, setShake] = useState(false);
   const prev = useRef(board.clock);
@@ -41,9 +41,9 @@ export default function DoomClock({ board, canAssemble, onAssemble }: Props) {
       <p className="dd-clock__note">
         {board.doomsday
           ? `rent ×3 · final round ${board.finalRound}`
-          : `round ${board.round} · Dread strikes at 9, 6, 3`}
+          : `round ${board.round} of ${GAME_ROUNDS} · Dread strikes at ${DOOM_EVENT_AT.join(', ')}`}
       </p>
-      {!board.doomsday && board.phase !== 'over' && (
+      {ASSEMBLE_LIMIT > 0 && !board.doomsday && board.phase !== 'over' && (
         <button type="button" className="dd-btn dd-btn--assemble" disabled={!canAssemble} onClick={onAssemble}>
           assemble +1 · {`₡${ASSEMBLE_COST}`}
           <small>

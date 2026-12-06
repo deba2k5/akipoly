@@ -15,14 +15,16 @@ export const VAULT_MAX_TRIES = 3;
 export const MAX_LEVEL = 4;
 export const MORTGAGE_INTEREST = 1.1;
 
-/** Doomsday Clock: starts here, ticks −1 every full round. */
-export const CLOCK_START = 12;
+/** Hard length of a game in rounds; the last one is the Doomsday round. */
+export const GAME_ROUNDS = 5;
+/** Doomsday Clock: starts here, ticks −1 every full round, hits 0 as the last round starts. */
+export const CLOCK_START = GAME_ROUNDS - 1;
 /** Clock values at which Baron Dread strikes (each fires once per game). */
-export const DOOM_EVENT_AT = [9, 6, 3] as const;
+export const DOOM_EVENT_AT = [3, 1] as const;
 /** Cost of "Vanguard Assemble" (clock +1). */
 export const ASSEMBLE_COST = 200;
-/** How many times the table may assemble in one game. */
-export const ASSEMBLE_LIMIT = 6;
+/** How many times the table may assemble in one game. 0 = off: games have a fixed length. */
+export const ASSEMBLE_LIMIT = 0;
 /** Rent multiplier once the clock hits zero. */
 export const DOOMSDAY_RENT_X = 3;
 /** Rent multiplier on tiles torn open by an Incursion. */

@@ -10,7 +10,7 @@ import {
   EngineError,
   type GameState,
 } from '../src/domain/engine.ts';
-import { CLOCK_START, START_CASH, TIMERS, VAULT_TILE, diceFromWord, pickFromWord, WORD_BITS } from '../src/shared/board.ts';
+import { CLOCK_START, GAME_ROUNDS, START_CASH, TIMERS, VAULT_TILE, diceFromWord, pickFromWord, WORD_BITS } from '../src/shared/board.ts';
 
 const T0 = 1_000_000;
 
@@ -191,12 +191,31 @@ test('trades swap tiles and credits', () => {
   assert.equal(s.offers.length, 0);
 });
 
-test('assemble pushes the clock back, once per player per round', () => {
+test('assemble is off: games have a fixed number of rounds', () => {
+  const s = game();
+  s.clock = 2;
+  assert.throws(() => act(s, 'b', { t: 'assemble' }, T0), /cannot assemble/);
+});
+
+test(`a game lasts exactly ${GAME_ROUNDS} rounds, the last one being Doomsday, even if a card pushes the clock back`, () => {
   let s = game();
-  s.clock = 8;
-  s = act(s, 'b', { t: 'assemble' }, T0);
-  assert.equal(s.clock, 9);
-  assert.throws(() => act(s, 'b', { t: 'assemble' }, T0), /already assembled/);
+  const endTurn = (st: GameState) => {
+    st = act(st, st.turn, { t: 'roll' }, T0);
+    st = applyDice(st, word(1, 4), T0); // +5 each time, no doubles
+    if (st.phase === 'buy') st = act(st, st.turn, { t: 'decline' }, T0);
+    if (st.phase === 'auction') st = applyTimeout(st, st.deadline!);
+    if (st.phase === 'debt') st = act(st, st.turn, { t: 'bankrupt' }, T0);
+    return st.phase === 'over' ? st : act(st, st.turn, { t: 'end' }, T0);
+  };
+  const rounds = new Set<number>();
+  for (let k = 0; k < 40 && s.phase !== 'over'; k++) {
+    rounds.add(s.round);
+    if (s.round === 3) s.clock = CLOCK_START; // as if "Clock +1" cards fired
+    if (s.round === GAME_ROUNDS) assert.equal(s.doomsday, true);
+    s = endTurn(s);
+  }
+  assert.equal(s.phase, 'over');
+  assert.equal(Math.max(...rounds), GAME_ROUNDS);
 });
 
 test('the clock ticks each round, Doomsday triples rent, and the game ends after the final round', () => {

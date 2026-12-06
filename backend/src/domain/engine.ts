@@ -21,6 +21,7 @@ import {
   DOOMSDAY_RENT_X,
   DOOM_EVENTS,
   DOOM_EVENT_AT,
+  GAME_ROUNDS,
   HEROES,
   LAB_MULT,
   LAB_TILES,
@@ -679,6 +680,13 @@ function nextTurn(s: GameState, now: number) {
     s.assembledThisRound = [];
     if (s.doomsday && s.finalRound !== null && s.round > s.finalRound) return finish(s);
     tickClock(s, true);
+    // Hard cap: whatever cards did to the clock, the last round is always Doomsday.
+    if (!s.doomsday && s.round >= GAME_ROUNDS) {
+      s.clock = 0;
+      s.doomsday = true;
+      s.finalRound = s.round;
+      log(s, 'doom', `DOOMSDAY. All rent is tripled. This is the final round.`);
+    }
   }
   startTurn(s, s.order[j]!, now);
 }
