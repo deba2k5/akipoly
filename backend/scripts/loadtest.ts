@@ -1,16 +1,16 @@
 /**
  * Load test: N tables × M players play full games through the real services,
  * scheduler and push hub against a THROWAWAY Postgres. Players are fake
- * sockets that react to pushed game views like the web client does (call
- * higher/lower a moment after a round opens). No chain calls: buy-ins are
- * marked paid in SQL, calls carry no side bet, and VRF draws are answered by
- * an in-process stand-in after LOADTEST_VRF_MS (1500).
+ * sockets that react to pushed board views like the web client does (roll,
+ * buy what they can afford, pay debts, end the turn). No chain calls: buy-ins
+ * are marked paid in SQL and VRF dice are answered by an in-process stand-in
+ * after LOADTEST_VRF_MS (400).
  *
  *   docker compose -f docker-compose.loadtest.yml run --rm loadtest
  *   # or, against any local Postgres:
  *   DATABASE_URL=postgresql://postgres:test@localhost:5432/postgres npm run loadtest
  *
- * Knobs: LOADTEST_TABLES (10), LOADTEST_PLAYERS (10), LOADTEST_P95_MS (250), LOADTEST_VRF_MS (1500).
+ * Knobs: LOADTEST_TABLES (10), LOADTEST_PLAYERS (4), LOADTEST_P95_MS (250), LOADTEST_VRF_MS (400).
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
@@ -25,10 +25,8 @@ if (!['localhost', '127.0.0.1', 'db', 'postgres'].includes(host) && process.env.
 }
 
 // ---- fast game timing (must be set before config loads) -------------------
-process.env.BETTING_SECONDS ??= '5';
 process.env.ROLLING_MS ??= '1000';
 process.env.START_COUNTDOWN_MS ??= '0';
-process.env.MAX_ROUNDS ??= '15';
 process.env.PRIVY_APP_ID ??= 'loadtest';
 process.env.TREASURY_PRIVATE_KEY ??= `0x${randomBytes(32).toString('hex')}`;
 process.env.LOG_LEVEL ??= 'warn';
@@ -37,18 +35,19 @@ process.env.VRF_ROUNDS_ADDRESS ??= `0x${'11'.repeat(20)}`;
 process.env.VRF_COORDINATOR_ADDRESS ??= `0x${'22'.repeat(20)}`;
 process.env.VRF_ORACLE_KEY ??= `0x${randomBytes(32).toString('hex')}`;
 /** Simulated request + proof round trip on Arc. */
-const VRF_LATENCY_MS = Number(process.env.LOADTEST_VRF_MS ?? 1500);
+const VRF_LATENCY_MS = Number(process.env.LOADTEST_VRF_MS ?? 400);
 
 const TABLES = Number(process.env.LOADTEST_TABLES ?? 10);
-const PLAYERS = Number(process.env.LOADTEST_PLAYERS ?? 10);
+const PLAYERS = Math.min(6, Number(process.env.LOADTEST_PLAYERS ?? 4));
 const P95_LIMIT_MS = Number(process.env.LOADTEST_P95_MS ?? 250);
-const DEADLINE_MS = 5 * 60_000;
+const DEADLINE_MS = 10 * 60_000;
 
 const { migrate } = await import('../src/db/migrate.js');
 const { pool, poolStats } = await import('../src/db/pool.js');
 const { upsertUser } = await import('../src/db/views.js');
 const { createLobby, joinLobby } = await import('../src/services/lobby.js');
-const { placePick } = await import('../src/services/game.js');
+const { playAction } = await import('../src/services/game.js');
+type Action = import('../src/shared/protocol.js').Action;
 const { startScheduler, stopScheduler } = await import('../src/scheduler/ticker.js');
 const { Session, bindUser, watchList, watchLobby } = await import('../src/ws/hub.js');
 const { events, lobbiesChanged } = await import('../src/events.js');
@@ -108,9 +107,8 @@ class FakeSocket {
   readyState = 1; // WebSocket.OPEN
   bufferedAmount = 0;
   session!: InstanceType<typeof Session>;
-  private lastRound = -1;
-  private lastPhase = '';
-  private lastEndsAt = 0;
+  private lastKey = '';
+  private lastDeadline: number | null = null;
 
   send(data: string) {
     messages += 1;
@@ -129,39 +127,35 @@ class FakeSocket {
   private react(game: GameView, serverNow: number) {
     gameIds.add(game.id);
     if (game.status === 'finished') finished.add(game.id);
-    const r = game.round;
-    if (!r) return;
-    const phaseKey = `${r.number}:${r.phase}`;
-    if (phaseKey !== `${this.lastRound}:${this.lastPhase}`) {
-      // Scheduler lateness: how long after the previous deadline this phase showed up.
-      if (this.lastEndsAt && this.session.userId?.endsWith(':0')) {
-        const late = serverNow - this.lastEndsAt;
-        if (late >= 0) phaseLateMs.push(late);
-      }
-      this.lastRound = r.number;
-      this.lastPhase = r.phase;
-      this.lastEndsAt = new Date(r.phaseEndsAt).getTime();
-      if (r.phase === 'betting' && game.me?.alive && !game.me.pick) this.call(game.id, r.number, r.prevBall ?? 8);
+    const b = game.board;
+    const phaseKey = `${b.turnNo}:${b.phase}:${b.rollSeq}`;
+    if (phaseKey === this.lastKey) return;
+    // Scheduler lateness: how long after the previous deadline the next phase showed up.
+    if (this.lastDeadline && this.session.userId?.endsWith(':0')) {
+      const late = serverNow - this.lastDeadline;
+      if (late >= 0 && late < 60_000) phaseLateMs.push(late);
     }
+    this.lastKey = phaseKey;
+    this.lastDeadline = b.deadline;
+    const me = this.session.userId!;
+    if (b.turn !== me || b.phase === 'over') return;
+    const p = b.players[me]!;
+    const tile = b.tiles[p.pos];
+    let action: Action | null = null;
+    if (b.phase === 'pre') action = { t: 'roll' };
+    else if (b.phase === 'dice') action = { t: 'accept' };
+    else if (b.phase === 'buy') action = p.cash > 400 && tile ? { t: 'buy' } : { t: 'decline' };
+    else if (b.phase === 'debt') action = p.cash >= (b.debt?.amount ?? 0) ? { t: 'pay' } : { t: 'bankrupt' };
+    else if (b.phase === 'post') action = { t: 'end' };
+    if (action) this.play(game.id, action);
   }
 
-  private call(gameId: string, roundNumber: number, prev: number) {
-    const options = (['higher', 'lower'] as const).filter((d) => (d === 'higher' ? prev < 16 : prev > 0));
-    const direction = options[Math.floor(Math.random() * options.length)]!;
-    const thinkMs = 300 + Math.random() * 2500; // humans don't all click at once
+  private play(gameId: string, action: Action) {
+    const thinkMs = 100 + Math.random() * 600;
     setTimeout(async () => {
       const t = performance.now();
       try {
-        await placePick({
-          userId: this.session.userId!,
-          walletAddress: null,
-          gameId,
-          roundNumber,
-          direction,
-          sideBet: 0n,
-          txHash: undefined,
-          arrivedAt: new Date(),
-        });
+        await playAction(this.session.userId!, gameId, action);
         pickMs.push(performance.now() - t);
       } catch {
         pickErrors += 1;
@@ -187,8 +181,8 @@ await Promise.all(
   Array.from({ length: TABLES }, async (_, t) => {
     const ids = Array.from({ length: PLAYERS }, (_, p) => `lt-${run}-${t}:${p}`);
     for (const [i, id] of ids.entries()) await upsertUser(pool, id, `0x${(t * 100 + i + 1).toString(16).padStart(40, '0')}`);
-    const lobbyId = await createLobby(ids[0]!, `load ${t}`, 'p0', 1_000_000n);
-    for (const [i, id] of ids.slice(1).entries()) await joinLobby(id, lobbyId, `p${i + 1}`);
+    const lobbyId = await createLobby(ids[0]!, `load ${t}`, 'p0', 1_000_000n, null);
+    for (const [i, id] of ids.slice(1).entries()) await joinLobby(id, lobbyId, `p${i + 1}`, null);
     lobbyIds.push(lobbyId);
     for (const id of ids) {
       const socket = new FakeSocket();
@@ -235,7 +229,7 @@ const rounds = (
 
 console.log(`
 games finished    ${finished.size}/${TABLES} in ${elapsed.toFixed(1)}s (${rounds} rounds settled)
-placePick         ${fmt(pickMs)}  (${pickErrors} rejected)
+playAction        ${fmt(pickMs)}  (${pickErrors} rejected)
 change → push     ${fmt(pushMs)}
 phase lateness    ${fmt(phaseLateMs)}
 pool              max waiting ${maxPoolWaiting} (pool max ${process.env.DB_POOL_MAX ?? 10})

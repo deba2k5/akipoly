@@ -83,8 +83,8 @@ function DashboardGate() {
           </li>
           <li className="signin__step signin__step--c">
             <span className="signin__num" aria-hidden="true">3</span>
-            <strong>call it</strong>
-            <span>higher or lower. last one standing wins.</span>
+            <strong>roll &amp; rule</strong>
+            <span>pick a hero, buy the multiverse, beat the clock.</span>
           </li>
         </ol>
         <button type="button" className="btn btn--lg dash__btn" onClick={login}>

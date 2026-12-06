@@ -1,80 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  isGameOver,
-  isPickPossible,
-  outcomeOf,
-  resolveRound,
-  settlePot,
-  settleSideBets,
-  type PickInput,
-} from '../src/domain/rules.ts';
+import { settlePot } from '../src/domain/rules.ts';
 import { ballFromRandomWord } from '../src/domain/fairness.ts';
-
-const pick = (userId: string, direction: 'higher' | 'lower', sideBet = 0n): PickInput => ({
-  userId,
-  direction,
-  sideBet,
-});
-
-test('outcomeOf', () => {
-  assert.equal(outcomeOf(5, 9), 'higher');
-  assert.equal(outcomeOf(5, 2), 'lower');
-  assert.equal(outcomeOf(5, 5), 'push');
-});
-
-test('impossible picks at the edges', () => {
-  assert.equal(isPickPossible(16, 'higher'), false);
-  assert.equal(isPickPossible(0, 'lower'), false);
-  assert.equal(isPickPossible(8, 'higher'), true);
-});
-
-test('wrong call and no call are eliminated', () => {
-  const r = resolveRound(['a', 'b', 'c'], [pick('a', 'higher'), pick('b', 'lower')], 5, 9);
-  assert.equal(r.result, 'higher');
-  assert.deepEqual(r.eliminated.sort(), ['b', 'c']);
-});
-
-test('push eliminates only non-callers', () => {
-  const r = resolveRound(['a', 'b', 'c'], [pick('a', 'higher'), pick('b', 'lower')], 5, 5);
-  assert.equal(r.result, 'push');
-  assert.deepEqual(r.eliminated, ['c']);
-});
-
-test('everyone wrong but someone called = void round', () => {
-  const r = resolveRound(['a', 'b'], [pick('a', 'lower')], 5, 9);
-  assert.deepEqual(r, { result: 'void', eliminated: [] });
-});
-
-test('nobody called = everyone out', () => {
-  const r = resolveRound(['a', 'b'], [], 5, 9);
-  assert.equal(r.result, 'higher');
-  assert.deepEqual(r.eliminated, ['a', 'b']);
-});
-
-test('side bets: pari-mutuel with fee, dust kept', () => {
-  const picks = [pick('a', 'higher', 1_000_000n), pick('b', 'higher', 2_000_000n), pick('c', 'lower', 1_000_001n)];
-  const out = settleSideBets(picks, 'higher', 500); // 5% fee
-  // loser pool 1_000_001, fee 50_000, distributable 950_001
-  assert.deepEqual(out, [
-    { userId: 'a', amount: 1_000_000n + 316_667n, reason: 'side_win' },
-    { userId: 'b', amount: 2_000_000n + 633_334n, reason: 'side_win' },
-  ]);
-  const paid = out.reduce((s, p) => s + p.amount, 0n);
-  assert.ok(paid <= 4_000_001n);
-});
-
-test('side bets refunded on push, void, or one-sided book', () => {
-  const picks = [pick('a', 'higher', 5n), pick('b', 'lower', 7n)];
-  for (const result of ['push', 'void'] as const) {
-    assert.deepEqual(
-      settleSideBets(picks, result, 0).map((p) => [p.userId, p.amount, p.reason]),
-      [['a', 5n, 'side_refund'], ['b', 7n, 'side_refund']],
-    );
-  }
-  const oneSided = settleSideBets([pick('a', 'higher', 5n)], 'higher', 0);
-  assert.deepEqual(oneSided, [{ userId: 'a', amount: 5n, reason: 'side_refund' }]);
-});
+import { diceFromWord } from '../src/shared/board.ts';
 
 test('pot: single winner pays fee', () => {
   assert.deepEqual(settlePot(10_000_000n, 250, ['w'], ['w', 'x']), {
@@ -83,23 +11,38 @@ test('pot: single winner pays fee', () => {
   });
 });
 
-test('pot: abandoned table splits without fee', () => {
+test('pot: tied winners split after fee', () => {
+  const r = settlePot(10_000_000n, 1000, ['a', 'b'], ['a', 'b', 'c']);
+  assert.equal(r.fee, 1_000_000n);
+  assert.deepEqual(r.payouts.map((p) => [p.userId, p.amount, p.reason]), [
+    ['a', 4_500_000n, 'split'],
+    ['b', 4_500_000n, 'split'],
+  ]);
+});
+
+test('pot: no winner splits the fallback without fee', () => {
   const r = settlePot(10n, 1000, [], ['a', 'b', 'c']);
   assert.equal(r.fee, 0n);
   assert.deepEqual(r.payouts.map((p) => p.amount), [3n, 3n, 3n]);
 });
 
-test('game over', () => {
-  assert.equal(isGameOver(1, 3, 50), true);
-  assert.equal(isGameOver(3, 50, 50), true);
-  assert.equal(isGameOver(2, 3, 50), false);
-});
-
-test('fairness: ball from the on-chain random word is deterministic and in range', () => {
+test('fairness: ball and dice from the on-chain word are deterministic and in range', () => {
   for (let i = 0n; i < 500n; i++) {
     const w = i * 0x9e3779b97f4a7c15f39cc0605cedc834n;
     const b = ballFromRandomWord(w);
     assert.equal(b, ballFromRandomWord(w));
     assert.ok(b >= 0 && b <= 16);
+    const [d1, d2] = diceFromWord(w);
+    assert.ok(d1 >= 1 && d1 <= 6 && d2 >= 1 && d2 <= 6);
   }
+});
+
+test('fairness: dice are uniform over 36 outcomes', () => {
+  const counts = new Map<string, number>();
+  for (let i = 0n; i < 36n * 100n; i++) {
+    const k = diceFromWord(i).join();
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  assert.equal(counts.size, 36);
+  for (const n of counts.values()) assert.equal(n, 100);
 });

@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import type { LobbyView } from '../../../backend/src/shared/protocol';
+import type { HeroId, LobbyView } from '../../../backend/src/shared/protocol';
+import { HEROES, HERO_IDS } from '../../../backend/src/shared/board';
+import HeroArt from '../../features/board/HeroArt';
 import { useCountdown, useGameSocket } from '../../features/game/GameSocket';
 import { usePayUsdc } from '../../features/game/usePayUsdc';
 import { formatUsdc, network } from '../../lib/arc';
@@ -56,6 +58,17 @@ export default function LobbyRoom({ lobby, onLeave }: Props) {
     }
   };
 
+  const pickHero = async (hero: HeroId) => {
+    setError(null);
+    try {
+      await request({ type: 'lobby.hero', lobbyId: lobby.id, hero });
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  const [hover, setHover] = useState<HeroId | null>(null);
+  const takenBy = new Map(lobby.players.filter((p) => p.hero).map((p) => [p.hero!, p]));
+
   const copyText = async (text: string, what: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -107,9 +120,46 @@ export default function LobbyRoom({ lobby, onLeave }: Props) {
       </div>
 
       <p className="dash__copy">
-        press ready to pay the buy-in. when everyone is ready the ball starts rolling. call higher or lower each
-        round — wrong call or no call and you&apos;re out. last one standing takes the pot.
+        pick your hero, then press ready to pay the buy-in. when everyone is ready the dice start rolling: buy,
+        build and trade across the multiverse before Baron Dread&apos;s Doomsday Clock runs out. last hero solvent — or
+        the richest when the clock hits zero — takes the pot.
       </p>
+
+      {me && open && (
+        <>
+        <h3 className="dd-heroes__title">choose your hero — the omega assembly</h3>
+        <div className="dd-heroes" role="radiogroup" aria-label="Pick your hero">
+          {HERO_IDS.map((id) => {
+            const h = HEROES[id];
+            const holder = takenBy.get(id);
+            const mine = holder?.userId === me.userId;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={mine}
+                className={`dd-hero ${mine ? 'dd-hero--mine' : ''} ${holder && !mine ? 'dd-hero--taken' : ''}`}
+                disabled={(!!holder && !mine) || status !== 'ready'}
+                onClick={() => void pickHero(id)}
+                onMouseEnter={() => setHover(id)}
+                onMouseLeave={() => setHover(null)}
+                onFocus={() => setHover(id)}
+                onBlur={() => setHover(null)}
+              >
+                <span className="dd-hero__stage" style={{ background: h.color }} aria-hidden="true">
+                  <HeroArt id={id} view={mine ? 'three_quarter' : 'front'} spin={hover === id} className="dd-hero__art" />
+                </span>
+                <strong>{h.name}</strong>
+                <span className="dd-hero__blurb">{h.blurb}</span>
+                <small>{h.power}</small>
+                {holder && !mine && <em>taken by {holder.displayName}</em>}
+              </button>
+            );
+          })}
+        </div>
+        </>
+      )}
 
       <div className="room__actions">
         {me && open && !me.ready && (
@@ -171,12 +221,17 @@ export default function LobbyRoom({ lobby, onLeave }: Props) {
       <ul className="room__seats">
         {lobby.players.map((p) => (
           <li key={p.userId} className={`room__seat ${p.ready ? 'room__seat--ready' : ''}`}>
-            <span className="room__avatar" aria-hidden="true">
-              {p.displayName.slice(0, 1).toUpperCase()}
+            <span
+              className={`room__avatar ${p.hero ? 'room__avatar--hero' : ''}`}
+              aria-hidden="true"
+              style={p.hero ? { background: HEROES[p.hero].color } : undefined}
+            >
+              {p.hero ? <HeroArt id={p.hero} view="front" /> : p.displayName.slice(0, 1).toUpperCase()}
             </span>
             <span className="room__seat-name">
               {p.displayName}
               {p.userId === session?.userId && ' (you)'}
+              {p.hero && <small className="room__hero"> · {HEROES[p.hero].name}</small>}
             </span>
             {p.userId === lobby.ownerUserId && <span className="room__badge">host</span>}
             <span className={`room__ready ${p.ready ? 'room__ready--yes' : ''}`}>{p.ready ? 'ready' : 'not ready'}</span>

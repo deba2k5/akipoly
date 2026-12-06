@@ -32,21 +32,20 @@ export function vrfContracts(): VrfContracts {
 }
 import type {
   CareerEntry,
-  Direction,
   GameReview,
-  LedgerEntry,
-  PayoutReason,
-  PayoutStatus,
-  ReviewRound,
-  GamePlayerView,
+  GameState,
   GameView,
+  HeroId,
+  LedgerEntry,
   LobbySummary,
   LobbyView,
-  RoundHistoryEntry,
-  RoundOutcome,
+  PayoutReason,
+  PayoutStatus,
+  ReviewRoll,
+  RollView,
   RoundPhase,
-  RoundView,
 } from '../shared/protocol.js';
+import { diceFromWord } from '../shared/board.js';
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -109,8 +108,8 @@ export async function lobbyView(db: Db, lobbyId: string): Promise<LobbyView | nu
   );
   const l = lobby.rows[0];
   if (!l) return null;
-  const players = await db.query<{ user_id: string; display_name: string; ready: boolean }>(
-    `select user_id, display_name, ready from public.lobby_players where lobby_id = $1 order by joined_at`,
+  const players = await db.query<{ user_id: string; display_name: string; ready: boolean; hero: HeroId | null }>(
+    `select user_id, display_name, ready, hero from public.lobby_players where lobby_id = $1 order by joined_at`,
     [lobbyId],
   );
   return {
@@ -122,13 +121,17 @@ export async function lobbyView(db: Db, lobbyId: string): Promise<LobbyView | nu
     status: l.status,
     startsAt: iso(l.starts_at),
     gameId: l.game_id,
-    players: players.rows.map((p) => ({ userId: p.user_id, displayName: p.display_name, ready: p.ready })),
+    players: players.rows.map((p) => ({
+      userId: p.user_id,
+      displayName: p.display_name,
+      ready: p.ready,
+      hero: p.hero,
+    })),
   };
 }
 
 export interface LoadedGame {
   view: Omit<GameView, 'me'>;
-  picks: Map<string, { direction: Direction; sideBet: string }>;
 }
 
 export async function loadGame(db: Db, gameId: string): Promise<LoadedGame | null> {
@@ -140,69 +143,31 @@ export async function loadGame(db: Db, gameId: string): Promise<LoadedGame | nul
       pot: bigint;
       fee: bigint;
       winner_user_id: string | null;
-    }>(`select id, lobby_id, status, pot, fee, winner_user_id from public.games where id = $1`, [gameId])
+      state: GameState | null;
+    }>(`select id, lobby_id, status, pot, fee, winner_user_id, state from public.games where id = $1`, [gameId])
   ).rows[0];
-  if (!g) return null;
+  if (!g || !g.state) return null; // pre-board (high/low) games have no board to show
 
-  const [playersRes, roundsRes] = await Promise.all([
-    db.query<{ user_id: string; display_name: string; eliminated_round: number | null; placement: number | null }>(
-      `select user_id, display_name, eliminated_round, placement
-         from public.game_players where game_id = $1 order by display_name`,
+  const current = (
+    await db.query<{ round_number: number; phase: RoundPhase; phase_ends_at: Date } & VrfColumns>(
+      `select round_number, phase, phase_ends_at, ${VRF_COLUMNS}
+         from public.rounds where game_id = $1 order by round_number desc limit 1`,
       [gameId],
-    ),
-    db.query<{
-      id: string;
-      round_number: number;
-      phase: RoundPhase;
-      prev_ball: number | null;
-      ball: number | null;
-      outcome: RoundOutcome | null;
-      phase_ends_at: Date;
-    } & VrfColumns>(
-      `select id, round_number, phase, prev_ball, ball, outcome, phase_ends_at, ${VRF_COLUMNS}
-         from public.rounds where game_id = $1 order by round_number desc limit 11`,
-      [gameId],
-    ),
-  ]);
+    )
+  ).rows[0];
 
-  const current = roundsRes.rows[0];
-  const picks = new Map<string, { direction: Direction; sideBet: string }>();
-  let round: RoundView | null = null;
+  let roll: RollView | null = null;
   if (current) {
-    const picksRes = await db.query<{ user_id: string; direction: Direction; side_bet: bigint }>(
-      `select user_id, direction, side_bet from public.picks where round_id = $1`,
-      [current.id],
-    );
-    const pools = { higher: 0n, lower: 0n };
-    for (const p of picksRes.rows) {
-      picks.set(p.user_id, { direction: p.direction, sideBet: p.side_bet.toString() });
-      pools[p.direction] += p.side_bet;
-    }
-    round = {
+    const vrf = vrfOf(current);
+    roll = {
       number: current.round_number,
       phase: current.phase,
-      prevBall: current.prev_ball,
-      // Unknown to everyone until the VRF answers; set together with the move to rolling.
-      ball: current.phase === 'betting' || current.phase === 'drawing' ? null : current.ball,
-      vrf: vrfOf(current),
+      // Unknown to everyone until the VRF answers.
+      dice: vrf && current.phase !== 'drawing' ? diceFromWord(BigInt(vrf.randomWord)) : null,
+      vrf,
       phaseEndsAt: current.phase_ends_at.toISOString(),
-      picksIn: picksRes.rows.length,
-      sidePools: { higher: pools.higher.toString(), lower: pools.lower.toString() },
     };
   }
-
-  const players: GamePlayerView[] = playersRes.rows.map((p) => ({
-    userId: p.user_id,
-    displayName: p.display_name,
-    alive: p.eliminated_round === null,
-    eliminatedRound: p.eliminated_round,
-    placement: p.placement,
-    picked: picks.has(p.user_id),
-  }));
-
-  const history: RoundHistoryEntry[] = roundsRes.rows
-    .filter((r) => r.phase === 'settled' && r.ball !== null && r.outcome)
-    .map((r) => ({ number: r.round_number, prevBall: r.prev_ball, ball: r.ball!, outcome: r.outcome! }));
 
   return {
     view: {
@@ -212,20 +177,15 @@ export async function loadGame(db: Db, gameId: string): Promise<LoadedGame | nul
       pot: g.pot.toString(),
       fee: g.fee.toString(),
       winnerUserId: g.winner_user_id,
-      round,
-      players,
-      history,
+      board: g.state,
+      roll,
     },
-    picks,
   };
 }
 
 export function gameViewFor(loaded: LoadedGame, userId: string | null): GameView {
-  const player = userId ? loaded.view.players.find((p) => p.userId === userId) : undefined;
-  return {
-    ...loaded.view,
-    me: player ? { alive: player.alive, pick: loaded.picks.get(player.userId) ?? null } : null,
-  };
+  const playing = userId !== null && userId in loaded.view.board.players;
+  return { ...loaded.view, me: playing ? { userId: userId! } : null };
 }
 
 export async function careerFor(db: Db, userId: string): Promise<CareerEntry[]> {
@@ -274,8 +234,8 @@ export async function careerFor(db: Db, userId: string): Promise<CareerEntry[]> 
 }
 
 /**
- * Full post-game breakdown for one participant: settled rounds (with their
- * on-chain VRF draws and everyone's calls), standings, and the viewer's own USDC ledger.
+ * Full post-game breakdown for one participant: every dice roll (with its
+ * on-chain VRF draw), standings, the game log and the viewer's own USDC ledger.
  * Returns null if the viewer didn't play this game.
  */
 export async function gameReview(db: Db, gameId: string, userId: string, treasury: string): Promise<GameReview | null> {
@@ -305,11 +265,13 @@ export async function gameReview(db: Db, gameId: string, userId: string, treasur
     await db.query<{
       user_id: string;
       display_name: string;
+      hero: HeroId | null;
       placement: number | null;
       eliminated_round: number | null;
+      net_worth: number | null;
     }>(
-      `select user_id, display_name, placement, eliminated_round from public.game_players
-        where game_id = $1 order by placement nulls first, eliminated_round desc nulls first, display_name`,
+      `select user_id, display_name, hero, placement, eliminated_round, net_worth from public.game_players
+        where game_id = $1 order by placement nulls first, net_worth desc nulls last, display_name`,
       [gameId],
     )
   ).rows;
@@ -318,55 +280,27 @@ export async function gameReview(db: Db, gameId: string, userId: string, treasur
 
   // Sequential on purpose: one review holds at most one pool connection, so
   // players browsing history can't starve settlements and the scheduler.
-  const roundsRes = await db.query<{
-    id: string;
-    round_number: number;
-    prev_ball: number | null;
-    ball: number;
-    outcome: RoundOutcome;
-    legacy_seed: string | null;
-    legacy_seed_hash: string | null;
-  } & VrfColumns>(
-    `select r.id, r.round_number, r.prev_ball, r.ball, r.outcome, ${VRF_COLUMNS},
-            l.seed as legacy_seed, l.seed_hash as legacy_seed_hash
-       from public.rounds r left join public.legacy_round_seeds l on l.round_id = r.id
-      where r.game_id = $1 and r.phase = 'settled' and r.ball is not null -- undrawn void rounds have no ball
-      order by r.round_number`,
+  const rollsRes = await db.query<{ round_number: number; ball: number } & VrfColumns>(
+    `select round_number, ball, ${VRF_COLUMNS}
+       from public.rounds
+      where game_id = $1 and phase = 'settled' and ball is not null and vrf_random_word is not null
+      order by round_number`,
     [gameId],
   );
-  const picksRes = await db.query<{ round_id: string; user_id: string; direction: Direction; side_bet: bigint }>(
-    `select p.round_id, p.user_id, p.direction, p.side_bet
-         from public.picks p join public.rounds r on r.id = p.round_id
-        where r.game_id = $1 and r.phase = 'settled'
-        order by p.created_at`,
-    [gameId],
-  );
-  const sideRes = await db.query<{
-    round_id: string;
-    user_id: string;
-    amount: bigint;
-    reason: 'side_win' | 'side_refund';
-  }>(
-    `select split_part(idempotency_key, ':', 2) as round_id, user_id, amount, reason
-         from public.payouts where game_id = $1 and reason in ('side_win', 'side_refund')`,
-    [gameId],
-  );
-  // Money in: the buy-in, side bets placed in this game, and side-bet
-  // payments that were refunded (their refund payout carries the tx hash).
+  const stateRes = await db.query<{ state: GameState | null }>(`select state from public.games where id = $1`, [gameId]);
+  const board = stateRes.rows[0]?.state ?? null;
+
+  // Money in: the buy-in, and any refunded payment for this game.
   const insRes = await db.query<{
     tx_hash: string;
     amount: bigint;
     purpose: 'buy_in' | 'side_bet';
     created_at: Date;
-    round_number: number | null;
   }>(
-    `select t.tx_hash, t.amount, t.purpose, t.created_at, r.round_number
+    `select t.tx_hash, t.amount, t.purpose, t.created_at
          from public.chain_transfers t
-         left join public.picks p on p.side_bet_tx = t.tx_hash
-         left join public.rounds r on r.id = p.round_id
         where t.user_id = $2
           and (t.tx_hash = (select buy_in_tx from public.lobby_players where lobby_id = $3 and user_id = $2)
-               or r.game_id = $1
                or t.tx_hash in (select substr(idempotency_key, 8) from public.payouts
                                  where game_id = $1 and user_id = $2 and idempotency_key like 'refund:%'))`,
     [gameId, userId, head.lobby_id],
@@ -377,30 +311,17 @@ export async function gameReview(db: Db, gameId: string, userId: string, treasur
     status: PayoutStatus;
     tx_hash: string | null;
     created_at: Date;
-    round_number: number | null;
   }>(
-    `select o.amount, o.reason, o.status, o.tx_hash, o.created_at, r.round_number
-         from public.payouts o
-         left join public.rounds r
-           on o.reason in ('side_win', 'side_refund') and r.id::text = split_part(o.idempotency_key, ':', 2)
-        where o.game_id = $1 and o.user_id = $2`,
+    `select o.amount, o.reason, o.status, o.tx_hash, o.created_at
+         from public.payouts o where o.game_id = $1 and o.user_id = $2`,
     [gameId, userId],
   );
 
-  const rounds: ReviewRound[] = roundsRes.rows.map((r) => ({
+  const rolls: ReviewRoll[] = rollsRes.rows.map((r) => ({
     number: r.round_number,
-    prevBall: r.prev_ball,
+    dice: diceFromWord(BigInt(r.vrf_random_word!)),
     ball: r.ball,
-    outcome: r.outcome,
     vrf: vrfOf(r),
-    legacy: r.legacy_seed && r.legacy_seed_hash ? { seed: r.legacy_seed, seedHash: r.legacy_seed_hash } : null,
-    picks: picksRes.rows
-      .filter((p) => p.round_id === r.id)
-      .map((p) => ({ userId: p.user_id, direction: p.direction, sideBet: p.side_bet.toString() })),
-    eliminated: players.filter((p) => p.eliminated_round === r.round_number).map((p) => p.user_id),
-    sideResults: sideRes.rows
-      .filter((x) => x.round_id === r.id)
-      .map((x) => ({ userId: x.user_id, amount: x.amount.toString(), reason: x.reason })),
   }));
 
   const ledger: LedgerEntry[] = [
@@ -410,7 +331,7 @@ export async function gameReview(db: Db, gameId: string, userId: string, treasur
       amount: t.amount.toString(),
       txHash: t.tx_hash,
       status: 'confirmed' as const,
-      roundNumber: t.round_number,
+      roundNumber: null,
       at: t.created_at.toISOString(),
     })),
     ...outsRes.rows.map((o) => ({
@@ -419,7 +340,7 @@ export async function gameReview(db: Db, gameId: string, userId: string, treasur
       amount: o.amount.toString(),
       txHash: o.tx_hash,
       status: o.status,
-      roundNumber: o.round_number,
+      roundNumber: null,
       at: o.created_at.toISOString(),
     })),
   ].sort((a, b) => a.at.localeCompare(b.at));
@@ -440,10 +361,13 @@ export async function gameReview(db: Db, gameId: string, userId: string, treasur
     players: players.map((p) => ({
       userId: p.user_id,
       displayName: p.display_name,
+      hero: p.hero,
       placement: p.placement,
       eliminatedRound: p.eliminated_round,
+      netWorth: p.net_worth,
     })),
-    rounds,
+    rolls,
+    log: board ? board.log.map((l) => l.text) : [],
     ledger,
     me: { userId, placement: me.placement, eliminatedRound: me.eliminated_round },
   };

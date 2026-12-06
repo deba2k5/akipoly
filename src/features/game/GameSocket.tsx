@@ -46,7 +46,7 @@ const isRetryable = (err: unknown) =>
  * the tx hash exists until the server answers, and resubmitted after a
  * reconnect, so a dropped socket never strands a player's USDC.
  */
-export type PaidMessage = Extract<Outgoing, { type: 'lobby.ready' } | { type: 'game.pick' }> & { txHash: string };
+export type PaidMessage = Extract<Outgoing, { type: 'lobby.ready' }> & { txHash: string };
 interface StoredPayment {
   userId: string;
   msg: PaidMessage;
@@ -122,8 +122,6 @@ interface Pending {
 const payoutLabel: Record<string, string> = {
   pot: 'you won the pot',
   split: 'pot split',
-  side_win: 'side bet won',
-  side_refund: 'side bet refunded',
   refund: 'buy-in refunded',
 };
 

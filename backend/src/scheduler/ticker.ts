@@ -1,12 +1,13 @@
 /**
- * Drives time-based transitions: lobby countdowns and round phases.
+ * Drives time-based transitions: lobby countdowns, dice rounds and board
+ * phase timers (games.deadline_at).
  * Event-driven: it sleeps until the next deadline and is woken by changes.
  * Only due rows are read (partial indexes), each advanced in its own tx with
  * FOR UPDATE SKIP LOCKED, so it is safe to run on several instances and one
  * stuck game never blocks the rest.
  */
 import { pool, withTx } from '../db/pool.js';
-import { advanceRound, type RoundRow } from '../services/game.js';
+import { advanceRound, timeoutGame, type RoundRow } from '../services/game.js';
 import { startDueLobby } from '../services/lobby.js';
 import { events, lobbiesChanged, lobbyChanged } from '../events.js';
 import { log } from '../log.js';
@@ -31,7 +32,8 @@ async function advanceDueRounds(): Promise<number> {
       const changed = await withTx(async (c) => {
         const round = (
           await c.query<RoundRow>(
-            `select r.id, r.game_id, g.lobby_id, g.pot, r.round_number, r.phase, r.prev_ball, r.ball, r.phase_ends_at
+            `select r.id, r.game_id, g.lobby_id, g.pot, r.round_number, r.phase, r.prev_ball, r.ball,
+                    r.vrf_random_word, r.phase_ends_at
                from public.rounds r join public.games g on g.id = r.game_id
               where r.id = $1 and r.phase in ('betting', 'drawing', 'rolling') and r.phase_ends_at <= now()
               for update of r skip locked`,
@@ -48,6 +50,27 @@ async function advanceDueRounds(): Promise<number> {
     } catch (err) {
       failed += 1;
       log.error({ err, roundId: id }, 'advancing round failed');
+    }
+  }
+  return failed;
+}
+
+async function advanceDueGames(): Promise<number> {
+  let failed = 0;
+  const due = await pool.query<{ id: string }>(
+    `select id from public.games
+      where status = 'live' and deadline_at is not null and deadline_at <= now()
+      order by deadline_at limit $1`,
+    [BATCH],
+  );
+  for (const { id } of due.rows) {
+    try {
+      const changed = await withTx((c) => timeoutGame(c, id));
+      if (changed?.finished) lobbiesChanged([changed.lobbyId]);
+      else if (changed) lobbyChanged(changed.lobbyId);
+    } catch (err) {
+      failed += 1;
+      log.error({ err, gameId: id }, 'game timeout failed');
     }
   }
   return failed;
@@ -79,7 +102,8 @@ async function msUntilNextDue(): Promise<number | null> {
   const res = await pool.query<{ ms: number | null }>(
     `select (extract(epoch from least(
                (select min(phase_ends_at) from public.rounds where phase in ('betting', 'drawing', 'rolling')),
-               (select min(starts_at) from public.lobbies where status = 'starting')
+               (select min(starts_at) from public.lobbies where status = 'starting'),
+               (select min(deadline_at) from public.games where status = 'live' and deadline_at is not null)
              ) - now()) * 1000)::float8 as ms`,
   );
   return res.rows[0]?.ms ?? null;
@@ -109,7 +133,7 @@ async function loop(): Promise<void> {
   timer = null;
   let delay: number | null;
   try {
-    const failed = (await startDueLobbies()) + (await advanceDueRounds());
+    const failed = (await startDueLobbies()) + (await advanceDueRounds()) + (await advanceDueGames());
     readNextDue = true;
     delay = await msUntilNextDue();
     if (failed > 0 && delay !== null) delay = Math.max(delay, RETRY_FAILED_MS);

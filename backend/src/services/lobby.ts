@@ -16,6 +16,7 @@ import { lobbiesChanged } from '../events.js';
 import { enqueuePayouts, recordTransfer } from './payouts.js';
 import { startGame } from './game.js';
 import { MAX_PLAYERS } from '../shared/protocol.js';
+import type { HeroId } from '../shared/board.js';
 
 interface LobbyRow {
   id: string;
@@ -85,7 +86,20 @@ async function syncCountdown(c: pg.PoolClient, lobbyId: string) {
 
 const refundKey = (txHash: string) => `refund:${txHash}`;
 
-export async function createLobby(userId: string, name: string, displayName: string, buyIn: bigint): Promise<string> {
+/** A requested hero that is already taken at this table is simply dropped (pick another in the room). */
+async function freeHero(c: pg.PoolClient, lobbyId: string, hero: HeroId | null): Promise<HeroId | null> {
+  if (!hero) return null;
+  const res = await c.query('select 1 from public.lobby_players where lobby_id = $1 and hero = $2', [lobbyId, hero]);
+  return res.rowCount ? null : hero;
+}
+
+export async function createLobby(
+  userId: string,
+  name: string,
+  displayName: string,
+  buyIn: bigint,
+  hero: HeroId | null,
+): Promise<string> {
   if (buyIn < env.MIN_BUY_IN_USDC || buyIn > env.MAX_BUY_IN_USDC) throw badRequest('buy-in is outside the table limits');
   const id = await withTx(async (c) => {
     await assertNotSeatedElsewhere(c, userId, null);
@@ -95,10 +109,11 @@ export async function createLobby(userId: string, name: string, displayName: str
         [userId, name, buyIn, MAX_PLAYERS],
       )
     ).rows[0]!.id;
-    await c.query(`insert into public.lobby_players (lobby_id, user_id, display_name) values ($1, $2, $3)`, [
+    await c.query(`insert into public.lobby_players (lobby_id, user_id, display_name, hero) values ($1, $2, $3, $4)`, [
       lobbyId,
       userId,
       displayName,
+      hero,
     ]);
     return lobbyId;
   });
@@ -106,7 +121,12 @@ export async function createLobby(userId: string, name: string, displayName: str
   return id;
 }
 
-export async function joinLobby(userId: string, lobbyId: string, displayName: string): Promise<void> {
+export async function joinLobby(
+  userId: string,
+  lobbyId: string,
+  displayName: string,
+  hero: HeroId | null,
+): Promise<void> {
   await withTx(async (c) => {
     const lobby = await lockLobby(c, lobbyId);
     if (await player(c, lobbyId, userId)) return;
@@ -117,10 +137,11 @@ export async function joinLobby(userId: string, lobbyId: string, displayName: st
     );
     if (count >= lobby.max_players) throw conflict('table is full');
     await assertNotSeatedElsewhere(c, userId, lobbyId);
-    await c.query(`insert into public.lobby_players (lobby_id, user_id, display_name) values ($1, $2, $3)`, [
+    await c.query(`insert into public.lobby_players (lobby_id, user_id, display_name, hero) values ($1, $2, $3, $4)`, [
       lobbyId,
       userId,
       displayName,
+      await freeHero(c, lobbyId, hero),
     ]);
     await syncCountdown(c, lobbyId); // a new unpaid player stops the countdown
   });
@@ -156,6 +177,26 @@ export async function leaveLobby(userId: string, lobbyId: string): Promise<void>
       await c.query(`update public.lobbies set owner_user_id = $2 where id = $1`, [lobbyId, next.user_id]);
     }
     await syncCountdown(c, lobbyId);
+  });
+  lobbiesChanged([lobbyId]);
+}
+
+/** Choose (or switch) your hero before the game starts. One hero per table. */
+export async function pickHero(userId: string, lobbyId: string, hero: HeroId): Promise<void> {
+  await withTx(async (c) => {
+    const lobby = await lockLobby(c, lobbyId);
+    if (lobby.status !== 'waiting' && lobby.status !== 'starting') throw conflict('this game already started');
+    if (!(await player(c, lobbyId, userId))) throw badRequest('take a seat first');
+    const taken = await c.query(
+      'select 1 from public.lobby_players where lobby_id = $1 and hero = $2 and user_id <> $3',
+      [lobbyId, hero, userId],
+    );
+    if (taken.rowCount) throw conflict('that hero is already taken at this table');
+    await c.query('update public.lobby_players set hero = $3 where lobby_id = $1 and user_id = $2', [
+      lobbyId,
+      userId,
+      hero,
+    ]);
   });
   lobbiesChanged([lobbyId]);
 }

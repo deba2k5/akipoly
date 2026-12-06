@@ -2,6 +2,8 @@
 import '../styles/global.css';
 import '../styles/play.css';
 import '../styles/mobile.css';
+import '../styles/doomsday.css';
+import '../styles/doomsday-3d.css';
 import Dashboard from '../components/Dashboard';
 import Waterwave from '../components/Waterwave.astro';
 
@@ -26,7 +28,7 @@ const year = new Date().getFullYear();
       href="https://fonts.googleapis.com/css2?family=Jersey+25&family=Bricolage+Grotesque:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <title>akipoly — play the minigame</title>
+    <title>akipoly: doomsday — play</title>
     <script is:inline>
       try {
         if (sessionStorage.getItem('akipoly:wave-nav') === '1') {
@@ -71,17 +73,17 @@ const year = new Date().getFullYear();
         <div class="play__hero-copy">
           <p class="home__badge">
             <span class="home__dot" aria-hidden="true"></span>
-            minigame
+            akipoly: doomsday
           </p>
-          <h1 class="play__title">play the <span class="docs__hl">minigame.</span></h1>
+          <h1 class="play__title">beat the <span class="docs__hl">doomsday clock.</span></h1>
           <p class="play__sub">
-            a ball rolls from 0 to 16. call the next one higher or lower, and back your call with a side bet if you're feeling brave.
+            pick a hero, roll on-chain dice, buy and build across the multiverse — before Baron Dread's clock hits zero.
           </p>
         </div>
         <ol class="play__rules" aria-label="How it works">
-          <li class="play__rule"><b aria-hidden="true">1</b><span>buy in and take a seat</span></li>
-          <li class="play__rule"><b aria-hidden="true">2</b><span>wrong call or no call and you're out</span></li>
-          <li class="play__rule"><b aria-hidden="true">3</b><span>last one standing takes the pot</span></li>
+          <li class="play__rule"><b aria-hidden="true">1</b><span>buy in and pick your hero</span></li>
+          <li class="play__rule"><b aria-hidden="true">2</b><span>roll, buy, trade, build — bankrupt your rivals</span></li>
+          <li class="play__rule"><b aria-hidden="true">3</b><span>last one solvent, or richest at doomsday, takes the pot</span></li>
         </ol>
       </section>
 

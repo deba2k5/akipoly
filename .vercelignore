@@ -1,0 +1,14 @@
+# Only the Astro frontend deploys to Vercel. Keep secrets and server code out.
+# the site imports shared rules and types from backend/src, so keep only that
+backend/*
+!backend/src
+contracts
+.backup-highlow
+.env
+.env.*
+!.env.example
+.devserver.*
+.impeccable
+AUDIT.md
+plan.md
+dist

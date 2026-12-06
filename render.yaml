@@ -1,0 +1,64 @@
+# Render Blueprint for the Akipoly game server (WebSocket backend).
+# The frontend is on Vercel; only backend/ is deployed here.
+services:
+  - type: web
+    name: akipoly-game-server
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    branch: doomsday-board
+    # Free plan sleeps after 15 idle minutes, which drops games in progress (state and
+    # turn timers live in memory). Switch to `starter` for real-money play.
+    plan: free
+    numInstances: 1
+    region: virginia
+    healthCheckPath: /ready
+    autoDeploy: true
+    envVars:
+      # Secrets: Render asks for these when you create the Blueprint. Copy them from backend/.env.
+      - key: TREASURY_PRIVATE_KEY
+        sync: false
+      - key: VRF_ORACLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: PRIVY_APP_ID
+        sync: false
+      # Plain settings.
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: ALLOWED_ORIGINS
+        value: https://akipoly-ten.vercel.app
+      - key: ARC_NETWORK
+        value: testnet
+      - key: VRF_ROUNDS_ADDRESS
+        value: "0x8291a2dbdcc47606a05f1722a9ad6e958d7676b3"
+      - key: VRF_COORDINATOR_ADDRESS
+        value: "0x1de6d9d17a01b1d4bc28fe2c93c3c758ef3fb1de"
+      - key: VRF_DRAW_TIMEOUT_MS
+        value: "300000"
+      - key: ROLLING_MS
+        value: "1500"
+      - key: DB_POOL_MAX
+        value: "10"
+      - key: PAYOUT_WORKER
+        value: "true"
+      - key: HOUSE_FEE_BPS
+        value: "0"
+      - key: MIN_BUY_IN_USDC
+        value: "0.1"
+      - key: MAX_BUY_IN_USDC
+        value: "100"
+      - key: MAX_SIDE_BET_USDC
+        value: "50"
+      - key: MAX_AUTO_PAYOUT_USDC
+        value: "1000"
+      - key: BETTING_SECONDS
+        value: "30"
+      - key: START_COUNTDOWN_MS
+        value: "3000"
+      - key: MAX_ROUNDS
+        value: "50"

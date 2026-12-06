@@ -10,8 +10,8 @@ import { careerFor, gameReview, upsertUser, vrfContracts } from '../db/views.js'
 import { verifyIdentityToken } from '../auth/privy.js';
 import { treasuryAddress } from '../chain/usdc.js';
 import { AppError, forbidden } from '../errors.js';
-import { createLobby, joinLobby, leaveLobby, readyUp, unready } from '../services/lobby.js';
-import { placePick } from '../services/game.js';
+import { createLobby, joinLobby, leaveLobby, pickHero, readyUp, unready } from '../services/lobby.js';
+import { playAction } from '../services/game.js';
 import { leaderboardFor } from '../services/leaderboard.js';
 import { log } from '../log.js';
 import { clientMessageSchema, type ClientMessage } from '../shared/protocol.js';
@@ -42,12 +42,12 @@ const handlers: { [T in Exclude<ClientMessage['type'], 'auth'>]: Handler<T> } = 
   'lobby.watch': (s, m) => watchLobby(s, m.lobbyId),
   'lobby.unwatch': async (s) => unwatchLobby(s),
   'lobby.create': async (s, m) => {
-    const lobbyId = await createLobby(s.userId, m.name, m.displayName, BigInt(m.buyIn));
+    const lobbyId = await createLobby(s.userId, m.name, m.displayName, BigInt(m.buyIn), m.hero ?? null);
     await watchLobby(s, lobbyId);
     return { lobbyId };
   },
   'lobby.join': async (s, m) => {
-    await joinLobby(s.userId, m.lobbyId, m.displayName);
+    await joinLobby(s.userId, m.lobbyId, m.displayName, m.hero ?? null);
     await watchLobby(s, m.lobbyId);
   },
   'lobby.leave': async (s, m) => {
@@ -56,17 +56,8 @@ const handlers: { [T in Exclude<ClientMessage['type'], 'auth'>]: Handler<T> } = 
   },
   'lobby.ready': async (s, m) => readyUp(s.userId, await walletOf(s), m.lobbyId, m.txHash),
   'lobby.unready': (s, m) => unready(s.userId, m.lobbyId),
-  'game.pick': async (s, m) =>
-    placePick({
-      userId: s.userId,
-      walletAddress: m.sideBet && m.sideBet !== '0' ? await walletOf(s) : s.walletAddress,
-      gameId: m.gameId,
-      roundNumber: m.roundNumber,
-      direction: m.direction,
-      sideBet: BigInt(m.sideBet ?? '0'),
-      txHash: m.txHash,
-      arrivedAt: new Date(),
-    }),
+  'lobby.hero': (s, m) => pickHero(s.userId, m.lobbyId, m.hero),
+  'game.act': (s, m) => playAction(s.userId, m.gameId, m.action),
   'game.review': async (s, m) => {
     const review = await gameReview(pool, m.gameId, s.userId, treasuryAddress);
     if (!review) throw forbidden('you were not in this game');
@@ -96,9 +87,8 @@ async function authenticate(s: Session, msg: Extract<ClientMessage, { type: 'aut
     limits: {
       minBuyIn: env.MIN_BUY_IN_USDC.toString(),
       maxBuyIn: env.MAX_BUY_IN_USDC.toString(),
-      maxSideBet: env.MAX_SIDE_BET_USDC.toString(),
     },
-    timing: { bettingMs: env.BETTING_SECONDS * 1000, rollingMs: env.ROLLING_MS },
+    timing: { rollingMs: env.ROLLING_MS },
     serverNow: Date.now(),
   });
 }

@@ -1,37 +1,40 @@
 /**
- * Game state machine. Every round row moves betting → drawing → rolling → settled.
- * The scheduler advances betting and rolling rows whose phase_ends_at has passed.
- * A drawing row moves on only when the on-chain VRF has answered (services/vrf.ts).
+ * AKIPOLY: DOOMSDAY game service: runs the pure engine (domain/engine.ts)
+ * against Postgres.
  *
- *   round 0 (opening): drawing → rolling → settled          (draws the first ball)
- *   round n:           betting → drawing → rolling → settled (call, draw, roll, settle)
- *
- * The ball is requested only after betting closes, and nobody can know it
- * before then, the server included. Chainlink's rule: accept no inputs once
- * randomness has been requested.
+ * - The board is one jsonb document per game (games.state), changed only
+ *   under a row lock, so actions, timeouts and dice never race each other.
+ * - Each dice roll is one `rounds` row drawn by the on-chain VRF, exactly like
+ *   the old balls: drawing → rolling (word known, dice tumble on screen) →
+ *   settled (the scheduler hands the word to the engine).
+ *   Nobody, the server included, knows a roll before the chain answers.
+ * - games.deadline_at mirrors the engine's phase timer; the scheduler applies
+ *   the timeout default when it passes.
+ * - When the engine says `over`, the USDC pot is paid out (rules.settlePot).
  */
 import type pg from 'pg';
-import type { Hash } from 'viem';
 import { env } from '../config/env.js';
 import { withTx } from '../db/pool.js';
 import {
-  isGameOver,
-  isPickPossible,
-  placementFor,
-  resolveRound,
-  settlePot,
-  settleSideBets,
-  type PickInput,
-} from '../domain/rules.js';
-import { incomingTransferTotal } from '../chain/usdc.js';
-import { AppError, badRequest, conflict, notFound } from '../errors.js';
+  abortGame,
+  act,
+  aliveIds,
+  applyDice,
+  applyTimeout,
+  EngineError,
+  netWorth,
+  newGame,
+  type Action,
+  type GameState,
+} from '../domain/engine.js';
+import { settlePot } from '../domain/rules.js';
+import { badRequest, conflict, notFound } from '../errors.js';
 import { lobbyChanged } from '../events.js';
 import { log } from '../log.js';
-import { enqueuePayouts, recordTransfer } from './payouts.js';
+import { enqueuePayouts } from './payouts.js';
 import { enqueueVrfDraw } from './vrf.js';
-import type { Direction } from '../shared/protocol.js';
+import { HERO_IDS, type HeroId } from '../shared/board.js';
 
-const BETTING_MS = env.BETTING_SECONDS * 1000;
 const ms = (n: number) => `${n} milliseconds`;
 
 export interface RoundRow {
@@ -43,14 +46,32 @@ export interface RoundRow {
   phase: 'betting' | 'drawing' | 'rolling' | 'settled';
   prev_ball: number | null;
   ball: number | null;
+  vrf_random_word: string | null;
   phase_ends_at: Date;
+}
+
+interface GameRow {
+  id: string;
+  lobby_id: string;
+  pot: bigint;
+  status: 'live' | 'finished';
+  state: GameState | null;
+}
+
+async function lockGame(c: pg.PoolClient, gameId: string, skipLocked = false): Promise<GameRow | undefined> {
+  return (
+    await c.query<GameRow>(
+      `select id, lobby_id, pot, status, state from public.games where id = $1 for update${skipLocked ? ' skip locked' : ''}`,
+      [gameId],
+    )
+  ).rows[0];
 }
 
 /** Create the game for a lobby whose countdown finished. Lobby row must be locked. */
 export async function startGame(c: pg.PoolClient, lobbyId: string, buyIn: bigint): Promise<string | null> {
   const players = (
-    await c.query<{ user_id: string; display_name: string }>(
-      `select user_id, display_name from public.lobby_players where lobby_id = $1 and ready order by joined_at`,
+    await c.query<{ user_id: string; display_name: string; hero: HeroId | null }>(
+      `select user_id, display_name, hero from public.lobby_players where lobby_id = $1 and ready order by joined_at`,
       [lobbyId],
     )
   ).rows;
@@ -65,288 +86,162 @@ export async function startGame(c: pg.PoolClient, lobbyId: string, buyIn: bigint
     return null;
   }
 
+  // Anyone who didn't pick a hero gets the first free one.
+  const taken = new Set(players.map((p) => p.hero).filter(Boolean));
+  const free = HERO_IDS.filter((h) => !taken.has(h));
+  const seats = players.map((p) => ({ id: p.user_id, name: p.display_name, hero: p.hero ?? free.shift()! }));
+  const state = newGame(seats, Date.now());
+
   const gameId = (
-    await c.query<{ id: string }>(`insert into public.games (lobby_id, pot) values ($1, $2) returning id`, [
-      lobbyId,
-      buyIn * BigInt(players.length),
-    ])
+    await c.query<{ id: string }>(
+      `insert into public.games (lobby_id, pot, state, deadline_at)
+       values ($1, $2, $3, to_timestamp($4::float8 / 1000)) returning id`,
+      [lobbyId, buyIn * BigInt(players.length), JSON.stringify(state), state.deadline],
+    )
   ).rows[0]!.id;
   await c.query(
-    `insert into public.game_players (game_id, user_id, display_name, buy_in)
-     select $1, u, n, $4 from unnest($2::text[], $3::text[]) as t(u, n)`,
-    [gameId, players.map((p) => p.user_id), players.map((p) => p.display_name), buyIn],
+    `insert into public.game_players (game_id, user_id, display_name, buy_in, hero)
+     select $1, u, n, $4, h from unnest($2::text[], $3::text[], $5::text[]) as t(u, n, h)`,
+    [gameId, seats.map((p) => p.id), seats.map((p) => p.name), buyIn, seats.map((p) => p.hero)],
   );
   await c.query(`update public.lobbies set status = 'live', starts_at = null, updated_at = now() where id = $1`, [
     lobbyId,
   ]);
-
-  // The opening ball comes from the VRF like every other ball.
-  const roundId = (
-    await c.query<{ id: string }>(
-      `insert into public.rounds (game_id, round_number, phase, phase_ends_at)
-       values ($1, 0, 'drawing', now() + $2::interval) returning id`,
-      [gameId, ms(env.VRF_DRAW_TIMEOUT_MS)],
-    )
-  ).rows[0]!.id;
-  await enqueueVrfDraw(c, roundId, gameId, 0);
   return gameId;
 }
 
-async function openRound(c: pg.PoolClient, gameId: string, roundNumber: number, prevBall: number) {
+/**
+ * Persist an engine transition: the new state, its timer, a VRF draw if the
+ * engine asked for dice, and the payout if the game just ended.
+ * Returns true when the game finished.
+ */
+async function save(c: pg.PoolClient, game: GameRow, before: GameState, after: GameState, feeBps = env.HOUSE_FEE_BPS) {
   await c.query(
-    `insert into public.rounds (game_id, round_number, phase, prev_ball, phase_ends_at)
-     values ($1, $2, 'betting', $3, now() + $4::interval)`,
-    [gameId, roundNumber, prevBall, ms(BETTING_MS)],
+    `update public.games set state = $2, deadline_at = to_timestamp($3::float8 / 1000) where id = $1`,
+    [game.id, JSON.stringify(after), after.deadline],
   );
+  if (after.rollSeq > before.rollSeq) {
+    const roundId = (
+      await c.query<{ id: string }>(
+        `insert into public.rounds (game_id, round_number, phase, phase_ends_at)
+         values ($1, $2, 'drawing', now() + $3::interval) returning id`,
+        [game.id, after.rollSeq, ms(env.VRF_DRAW_TIMEOUT_MS)],
+      )
+    ).rows[0]!.id;
+    await enqueueVrfDraw(c, roundId, game.id, after.rollSeq);
+  }
+  if (after.phase === 'over' && before.phase !== 'over') {
+    await finishGame(c, game, after, feeBps);
+    return true;
+  }
+  return false;
+}
+
+async function finishGame(c: pg.PoolClient, game: GameRow, s: GameState, feeBps: number) {
+  const winners = s.winners ?? [];
+  const { fee, payouts } = settlePot(game.pot, feeBps, winners, aliveIds(s));
+  await enqueuePayouts(
+    c,
+    payouts.map((p) => ({
+      key: `pot:${game.id}:${p.userId}`,
+      userId: p.userId,
+      amount: p.amount,
+      reason: p.reason,
+      gameId: game.id,
+    })),
+  );
+  const ids = s.order;
+  await c.query(
+    `update public.game_players gp
+        set placement = t.placement, eliminated_round = t.out_round, net_worth = t.worth
+       from unnest($2::text[], $3::int[], $4::int[], $5::int[]) as t(user_id, placement, out_round, worth)
+      where gp.game_id = $1 and gp.user_id = t.user_id`,
+    [
+      game.id,
+      ids,
+      ids.map((id) => s.players[id]!.placement),
+      ids.map((id) => s.players[id]!.outRound),
+      ids.map((id) => netWorth(s, id)),
+    ],
+  );
+  await c.query(
+    `update public.games set status = 'finished', fee = $2, winner_user_id = $3, ended_at = now(), deadline_at = null
+      where id = $1`,
+    [game.id, fee, winners.length === 1 ? winners[0] : null],
+  );
+  await c.query(`update public.lobbies set status = 'finished', updated_at = now() where id = $1`, [game.lobby_id]);
+  log.info({ gameId: game.id, winners, fee: fee.toString() }, 'game finished');
+}
+
+/** A player acts on the board. */
+export async function playAction(userId: string, gameId: string, action: Action): Promise<void> {
+  const lobbyId = await withTx(async (c) => {
+    const game = await lockGame(c, gameId);
+    if (!game) throw notFound('game not found');
+    if (game.status !== 'live' || !game.state) throw conflict('this game is over');
+    let next: GameState;
+    try {
+      next = act(game.state, userId, action as Action, Date.now());
+    } catch (err) {
+      if (err instanceof EngineError) throw badRequest(err.message);
+      throw err;
+    }
+    await save(c, game, game.state, next);
+    return game.lobby_id;
+  });
+  lobbyChanged(lobbyId);
+}
+
+/** Scheduler: a game's phase timer ran out. Returns the lobby id if something changed. */
+export async function timeoutGame(c: pg.PoolClient, gameId: string): Promise<{ lobbyId: string; finished: boolean } | null> {
+  const game = await lockGame(c, gameId, true);
+  if (!game || game.status !== 'live' || !game.state || game.state.deadline === null) return null;
+  // The database decided it is due; never let a little clock skew stall the table.
+  const next = applyTimeout(game.state, Math.max(Date.now(), game.state.deadline));
+  if (next === game.state) {
+    await c.query(`update public.games set deadline_at = null where id = $1`, [game.id]);
+    return null;
+  }
+  const finished = await save(c, game, game.state, next);
+  return { lobbyId: game.lobby_id, finished };
 }
 
 /**
- * Advance a due round by one phase. Round row must be locked.
- * Returns whether this finished the game (the lobby list then changes too).
+ * Advance a due dice round by one phase. Round row must be locked.
+ *   rolling (dice shown long enough) → settled, word handed to the engine
+ *   drawing past its deadline (the VRF never answered) → the game is aborted,
+ *     pot split evenly without a fee: nobody may gain from a missing roll.
  */
 export async function advanceRound(c: pg.PoolClient, round: RoundRow): Promise<{ finished: boolean }> {
-  if (round.phase === 'betting') {
-    // Calls are closed. Only now ask the chain for the ball; the VRF worker
-    // moves the round to 'rolling' once the proof has been verified on-chain.
-    // phase_ends_at is the deadline: if the VRF hasn't answered by then, the
-    // scheduler voids the round (voidUndrawnRound).
-    await c.query(`update public.rounds set phase = 'drawing', phase_ends_at = now() + $2::interval where id = $1`, [
+  const game = await lockGame(c, round.game_id);
+  if (!game || game.status !== 'live' || !game.state) {
+    // A pre-board (high/low) round or an already finished game: just close it.
+    await c.query(`update public.rounds set phase = 'settled', outcome = coalesce(outcome, 'void') where id = $1`, [
       round.id,
-      ms(env.VRF_DRAW_TIMEOUT_MS),
     ]);
-    await enqueueVrfDraw(c, round.id, round.game_id, round.round_number);
     return { finished: false };
   }
-  if (round.phase === 'drawing') return { finished: await voidUndrawnRound(c, round) };
-  return { finished: round.phase === 'rolling' && (await settleRound(c, round)) };
-}
 
-/**
- * The VRF didn't deliver a ball before the deadline (oracle down, tx stuck or
- * reverted, job held). Nobody gains from this: the round is void, side bets are
- * refunded and nobody is out, as with any other void round. A missing opening
- * ball ends the game and returns the pot without a house fee. The VRF job is
- * left for operators (if it still lands on-chain, the result is simply unused).
- * Returns true when this ended the game.
- */
-async function voidUndrawnRound(c: pg.PoolClient, round: RoundRow): Promise<boolean> {
+  if (round.phase === 'rolling' && round.vrf_random_word) {
+    await c.query(`update public.rounds set phase = 'settled', outcome = 'roll' where id = $1`, [round.id]);
+    if (game.state.phase !== 'rolling' || game.state.rollSeq !== round.round_number) {
+      log.warn({ gameId: game.id, roll: round.round_number }, 'stale roll ignored');
+      return { finished: false };
+    }
+    const next = applyDice(game.state, BigInt(round.vrf_random_word), Date.now());
+    return { finished: await save(c, game, game.state, next) };
+  }
+
+  // drawing (or anything else) past its deadline: the chain did not deliver.
   await c.query(
     `update public.vrf_jobs
         set status = case when status = 'pending' then 'held' else status end,
-            last_error = coalesce(last_error, 'round voided: no VRF answer before the deadline'),
+            last_error = coalesce(last_error, 'game aborted: no VRF answer before the deadline'),
             updated_at = now()
       where round_id = $1`,
     [round.id],
   );
   await c.query(`update public.rounds set phase = 'settled', outcome = 'void' where id = $1`, [round.id]);
-  log.error({ gameId: round.game_id, round: round.round_number }, 'VRF did not answer in time, round voided');
-
-  const alive = (
-    await c.query<{ user_id: string }>(
-      `select user_id from public.game_players where game_id = $1 and eliminated_round is null`,
-      [round.game_id],
-    )
-  ).rows.map((r) => r.user_id);
-
-  if (round.round_number === 0) {
-    await finishGame(c, round, alive, alive, 0);
-    return true;
-  }
-
-  const picks: PickInput[] = (
-    await c.query<{ user_id: string; direction: Direction; side_bet: bigint }>(
-      `select user_id, direction, side_bet from public.picks where round_id = $1`,
-      [round.id],
-    )
-  ).rows.map((p) => ({ userId: p.user_id, direction: p.direction, sideBet: p.side_bet }));
-  await enqueuePayouts(
-    c,
-    settleSideBets(picks, 'void', env.HOUSE_FEE_BPS).map((p) => ({
-      key: `side:${round.id}:${p.userId}`,
-      userId: p.userId,
-      amount: p.amount,
-      reason: p.reason,
-      gameId: round.game_id,
-    })),
-  );
-
-  if (isGameOver(alive.length, round.round_number, env.MAX_ROUNDS)) {
-    await finishGame(c, round, alive, alive);
-    return true;
-  }
-  await openRound(c, round.game_id, round.round_number + 1, round.prev_ball!);
-  return false;
-}
-
-/** Returns true when this round ended the game. */
-async function settleRound(c: pg.PoolClient, round: RoundRow): Promise<boolean> {
-  const ball = round.ball!;
-  if (round.round_number === 0) {
-    await c.query(`update public.rounds set phase = 'settled', outcome = 'opening' where id = $1`, [round.id]);
-    await openRound(c, round.game_id, 1, ball);
-    return false;
-  }
-
-  const alive = (
-    await c.query<{ user_id: string }>(
-      `select user_id from public.game_players where game_id = $1 and eliminated_round is null`,
-      [round.game_id],
-    )
-  ).rows.map((r) => r.user_id);
-  const picks: PickInput[] = (
-    await c.query<{ user_id: string; direction: Direction; side_bet: bigint }>(
-      `select user_id, direction, side_bet from public.picks where round_id = $1`,
-      [round.id],
-    )
-  ).rows.map((p) => ({ userId: p.user_id, direction: p.direction, sideBet: p.side_bet }));
-
-  const { result, eliminated } = resolveRound(alive, picks, round.prev_ball!, ball);
-  const out = new Set(eliminated);
-  const survivors = alive.filter((u) => !out.has(u));
-
-  if (eliminated.length > 0) {
-    await c.query(
-      `update public.game_players set eliminated_round = $3, placement = $4
-        where game_id = $1 and user_id = any($2::text[])`,
-      [round.game_id, eliminated, round.round_number, placementFor(survivors.length)],
-    );
-  }
-
-  await enqueuePayouts(
-    c,
-    settleSideBets(picks, result, env.HOUSE_FEE_BPS).map((p) => ({
-      key: `side:${round.id}:${p.userId}`,
-      userId: p.userId,
-      amount: p.amount,
-      reason: p.reason,
-      gameId: round.game_id,
-    })),
-  );
-  await c.query(`update public.rounds set phase = 'settled', outcome = $2 where id = $1`, [round.id, result]);
-
-  if (isGameOver(survivors.length, round.round_number, env.MAX_ROUNDS)) {
-    await finishGame(c, round, survivors, alive);
-    return true;
-  }
-  await openRound(c, round.game_id, round.round_number + 1, ball);
-  return false;
-}
-
-async function finishGame(
-  c: pg.PoolClient,
-  round: RoundRow,
-  survivors: string[],
-  lastRoundPlayers: string[],
-  feeBps = env.HOUSE_FEE_BPS,
-) {
-  const { fee, payouts } = settlePot(round.pot, feeBps, survivors, lastRoundPlayers);
-  await enqueuePayouts(
-    c,
-    payouts.map((p) => ({
-      key: `pot:${round.game_id}:${p.userId}`,
-      userId: p.userId,
-      amount: p.amount,
-      reason: p.reason,
-      gameId: round.game_id,
-    })),
-  );
-  if (survivors.length > 0) {
-    await c.query(`update public.game_players set placement = 1 where game_id = $1 and user_id = any($2::text[])`, [
-      round.game_id,
-      survivors,
-    ]);
-  }
-  await c.query(
-    `update public.games set status = 'finished', fee = $2, winner_user_id = $3, ended_at = now() where id = $1`,
-    [round.game_id, fee, survivors.length === 1 ? survivors[0] : null],
-  );
-  await c.query(`update public.lobbies set status = 'finished', updated_at = now() where id = $1`, [round.lobby_id]);
-}
-
-export interface PickRequest {
-  userId: string;
-  walletAddress: string | null;
-  gameId: string;
-  roundNumber: number;
-  direction: Direction;
-  sideBet: bigint;
-  txHash: string | undefined;
-  /** When the request reached the server; side-bet verification can take a moment. */
-  arrivedAt: Date;
-}
-
-export async function placePick(req: PickRequest): Promise<void> {
-  const paying = req.sideBet > 0n;
-  let received = 0n;
-  if (paying) {
-    if (!req.txHash) throw badRequest('side bet needs a payment transaction');
-    if (!req.walletAddress) throw new AppError('NO_WALLET', 'no embedded wallet linked to this account');
-    received = await incomingTransferTotal({ txHash: req.txHash as Hash, from: req.walletAddress });
-  }
-
-  let rejection = null as AppError | null;
-  const lobbyId = await withTx(async (c) => {
-    if (paying) {
-      await recordTransfer(c, {
-        txHash: req.txHash!,
-        userId: req.userId,
-        from: req.walletAddress!,
-        amount: received,
-        purpose: 'side_bet',
-      });
-      if (received !== req.sideBet) rejection = new AppError('PAYMENT_INVALID', 'payment does not match the side bet');
-      else if (req.sideBet > env.MAX_SIDE_BET_USDC) rejection = badRequest('side bet is above the table limit');
-    }
-
-    const round = (
-      await c.query<RoundRow & { alive: boolean | null }>(
-        `select r.*, g.lobby_id, g.pot,
-                (select gp.eliminated_round is null from public.game_players gp
-                  where gp.game_id = r.game_id and gp.user_id = $3) as alive
-           from public.rounds r join public.games g on g.id = r.game_id
-          where r.game_id = $1 and r.round_number = $2
-          for update of r`,
-        [req.gameId, req.roundNumber, req.userId],
-      )
-    ).rows[0];
-
-    if (!rejection) {
-      if (!round) rejection = notFound('round not found');
-      else if (round.alive === null) rejection = badRequest('you are not playing this game');
-      else if (!round.alive) rejection = badRequest('you are out — spectate till the end');
-      else if (round.phase !== 'betting' || req.arrivedAt > round.phase_ends_at) rejection = conflict('calls are closed');
-      else if (!isPickPossible(round.prev_ball!, req.direction)) rejection = badRequest(`nothing is ${req.direction}`);
-    }
-
-    if (!rejection && round) {
-      const inserted = await c.query(
-        `insert into public.picks (round_id, user_id, direction, side_bet, side_bet_tx)
-         values ($1, $2, $3, $4, $5) on conflict do nothing`,
-        [round.id, req.userId, req.direction, req.sideBet, paying ? req.txHash : null],
-      );
-      if (inserted.rowCount === 0) rejection = conflict('you already called this round');
-    }
-
-    if (rejection) {
-      if (paying) {
-        await enqueuePayouts(c, [
-          { key: `refund:${req.txHash}`, userId: req.userId, amount: received, reason: 'refund', gameId: req.gameId },
-        ]);
-      }
-      return round?.lobby_id ?? null;
-    }
-
-    // Everyone alive has called → close betting now; the scheduler rolls next tick.
-    await c.query(
-      `update public.rounds set phase_ends_at = now()
-        where id = $1
-          and (select count(*) from public.picks where round_id = $1) >=
-              (select count(*) from public.game_players where game_id = $2 and eliminated_round is null)`,
-      [round!.id, round!.game_id],
-    );
-    return round!.lobby_id;
-  });
-
-  if (lobbyId) lobbyChanged(lobbyId); // a call doesn't change the lobby list
-  if (rejection) throw rejection;
+  log.error({ gameId: game.id, roll: round.round_number }, 'VRF did not answer in time, game aborted');
+  return { finished: await save(c, game, game.state, abortGame(game.state), 0) };
 }
