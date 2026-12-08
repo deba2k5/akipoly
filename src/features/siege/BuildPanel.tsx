@@ -20,6 +20,7 @@ import {
   buildCost,
   type BuildingKind,
 } from '../../../backend/src/shared/siege';
+import { BuildingArt, TroopArt } from './art';
 
 export type Tool = { type: 'place'; kind: BuildingKind } | { type: 'move'; id: number } | null;
 
@@ -92,7 +93,7 @@ export default function BuildPanel({ board, me, tool, setTool, selected, setSele
           {sel ? (
             <div className="sg-inspect" style={{ ['--c' as string]: BUILDINGS[sel.kind].color }}>
               <div className="sg-inspect__head">
-                <span className="sg-inspect__icon">{BUILDINGS[sel.kind].icon}</span>
+                <span className="sg-inspect__icon"><BuildingArt kind={sel.kind} level={sel.level} icon /></span>
                 <div>
                   <strong>{BUILDINGS[sel.kind].name}</strong>
                   <small>
@@ -176,7 +177,7 @@ export default function BuildPanel({ board, me, tool, setTool, selected, setSele
                     }}
                     title={def.blurb}
                   >
-                    <span className="sg-item__icon">{def.icon}</span>
+                    <span className="sg-item__icon"><BuildingArt kind={kind} level={1} icon /></span>
                     <span className="sg-item__name">{def.name}</span>
                     <span className="sg-item__cost">{cr(cost)}</span>
                     <span className="sg-item__count">
@@ -198,7 +199,7 @@ export default function BuildPanel({ board, me, tool, setTool, selected, setSele
             const room = Math.floor((cap - used) / def.space);
             return (
               <li key={k} className="sg-troop-row">
-                <span className="sg-troop sg-troop--chip">{def.icon}</span>
+                <span className="sg-chip"><TroopArt kind={k} /></span>
                 <div className="sg-troop-row__info">
                   <strong>
                     {def.name} <em>×{me.army[k]}</em>

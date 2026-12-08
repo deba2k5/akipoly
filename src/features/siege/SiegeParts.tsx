@@ -3,6 +3,7 @@ import { DREAD_WIN_AT, HEROES, TICK_MS, TROOP_KINDS, UNITS, type UnitKind } from
 import type { RaidFrame } from './useRaid';
 import HeroArt from './HeroArt';
 import { cr } from './BuildPanel';
+import { TroopArt } from './art';
 
 const nameOf = (board: GameState, id: string) => (id === DREAD ? 'Baron Dread' : (board.players[id]?.name ?? '?'));
 const secs = (tick: number) => `${((tick * TICK_MS) / 1000).toFixed(1)}s`;
@@ -45,7 +46,7 @@ export function BattlePanel({ raid, pick, setPick, count, setCount }: BattleProp
               {k === 'hero' ? (
                 <HeroArt id={raid.attackerHero} view="front" className="sg-card__art" />
               ) : (
-                <span className="sg-card__icon">{UNITS[k].icon}</span>
+                <span className="sg-card__icon"><TroopArt kind={k} /></span>
               )}
               <span className="sg-card__name">{k === 'hero' ? HEROES[raid.attackerHero].name.split(' ')[0] : UNITS[k].name}</span>
               <b className="sg-card__n">×{n}</b>
