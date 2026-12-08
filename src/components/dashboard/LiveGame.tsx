@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ASSEMBLE_COST, ASSEMBLE_LIMIT, CLOCK_START } from '../../../backend/src/shared/board';
-import type { Action, GameState, GameView, LobbyView, RollView } from '../../../backend/src/shared/protocol';
+import { placementError, type Action, type GameState } from '../../../backend/src/domain/engine';
+import type { GameView, LobbyView } from '../../../backend/src/shared/protocol';
+import { BUILDINGS, HEROES, TIMERS, inDropZone, type UnitKind } from '../../../backend/src/shared/siege';
 import { useGameSocket } from '../../features/game/GameSocket';
-import Board3D from '../../features/board/Board3D';
-import DoomClock from '../../features/board/DoomClock';
-import ActionPanel from '../../features/board/ActionPanel';
-import PlayersRail from '../../features/board/PlayersRail';
-import TileSheet from '../../features/board/TileSheet';
-import TradeModal from '../../features/board/TradeModal';
-import HeroSpotlight from '../../features/board/HeroSpotlight';
-import { MomentLayer, Victory, useMoments } from '../../features/board/Overlays';
-import { preloadHeroes } from '../../features/board/HeroArt';
-import { isMuted, onMuteChange, setMuted, sfx } from '../../features/board/sfx';
+import Field3D, { type Ghost } from '../../features/siege/Field3D';
+import BuildPanel, { type Tool } from '../../features/siege/BuildPanel';
+import { BattlePanel, RoundResults, ScoreBar, SiegeRail } from '../../features/siege/SiegeParts';
+import HeroArt, { preloadHeroes } from '../../features/siege/HeroArt';
+import { useRaid } from '../../features/siege/useRaid';
+import { isMuted, onMuteChange, setMuted, sfx } from '../../features/siege/sfx';
 import { formatUsdc } from '../../lib/arc';
 import { burst } from '../../scripts/fx-lib';
 
@@ -47,11 +44,49 @@ export function MuteButton() {
   );
 }
 
+const PHASE_LABEL: Record<GameState['phase'], string> = {
+  build: 'build phase',
+  battle: 'battle!',
+  results: 'results',
+  over: 'game over',
+};
+
+function Victory({ board, meId, prize, onLeave }: { board: GameState; meId: string | null; prize: string; onLeave: () => void }) {
+  const winners = board.winners ?? [];
+  const played = useRef(false);
+  useEffect(() => {
+    if (played.current) return;
+    played.current = true;
+    sfx.win();
+  }, []);
+  return (
+    <div className="dd-victory" role="status">
+      <div className="dd-victory__rays" aria-hidden="true" />
+      <div className="dd-victory__heroes">
+        {winners.map((id) => (
+          <HeroArt key={id} id={board.players[id]!.hero} spin spinMs={320} className="dd-victory__art" />
+        ))}
+      </div>
+      <p className="dd-victory__kicker">{winners.includes(meId ?? '') ? 'your base stands — you win' : 'the siege is over'}</p>
+      <h3 className="dd-victory__title">
+        {winners.length ? `${winners.map((id) => board.players[id]!.name).join(' & ')} ${winners.length > 1 ? 'share the win' : 'wins'}` : 'no winner — pot shared'}
+      </h3>
+      <p className="dd-victory__sub">
+        {winners.map((id) => `${'♛'.repeat(board.players[id]!.crowns)} ${board.players[id]!.crowns} crowns`).join(' · ')}
+      </p>
+      <p className="dd-victory__prize">{prize} usdc</p>
+      <button type="button" className="dd-btn dd-btn--go dd-btn--xl" onClick={onLeave}>
+        back to tables
+      </button>
+    </div>
+  );
+}
+
 interface TableProps {
   title: string;
   board: GameState;
-  roll: RollView | null;
   meId: string | null;
+  clockOffset: number;
   pot: string;
   prize: string;
   ended: boolean;
@@ -59,20 +94,31 @@ interface TableProps {
   busy: boolean;
   play: (a: Action) => Promise<boolean>;
   onLeave: () => void;
-  rail: { gameId: string; roundsContract: string | null };
 }
 
-/** The full game screen. Shared by the live game and the local preview. */
-export function GameTable({ title, board, roll, meId, pot, prize, ended, msLeft, busy, play, onLeave, rail }: TableProps) {
-  const me = meId ? board.players[meId] : null;
-  const active = me && !me.bankrupt ? meId : null;
+/** The full siege screen. */
+export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended, msLeft, busy, play, onLeave }: TableProps) {
+  const me = meId ? board.players[meId] ?? null : null;
+  const [tool, setTool] = useState<Tool>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [tradeWith, setTradeWith] = useState<string | null>(null);
-  const { moment, skip } = useMoments(board);
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
+  const [pick, setPick] = useState<UnitKind | null>('hero');
+  const [count, setCount] = useState(1);
+  const [showResults, setShowResults] = useState(true);
   const stageRef = useRef<HTMLElement | null>(null);
   const confettiDone = useRef(false);
 
   useEffect(() => preloadHeroes(board.order.map((id) => board.players[id]!.hero)), [board.order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reset tools between phases.
+  useEffect(() => {
+    setTool(null);
+    setSelected(null);
+    setPick('hero');
+    setShowResults(true);
+    if (board.phase === 'battle') sfx.doom();
+    else if (board.phase === 'build' && board.round > 1) sfx.coin();
+  }, [board.phase, board.round]);
 
   const iWon = !!meId && !!board.winners?.includes(meId);
   useEffect(() => {
@@ -83,41 +129,75 @@ export function GameTable({ title, board, roll, meId, pot, prize, ended, msLeft,
     if (r) burst(r.left + r.width / 2, r.top + r.height * 0.35, 60);
   }, [ended, iWon]);
 
-  const rolling = board.phase === 'rolling';
-  const dice = rolling ? (roll && roll.phase !== 'drawing' ? roll.dice : null) : board.dice;
-  const tumbling = rolling && !dice;
-
-  const canAssemble =
-    !!me &&
-    !me.bankrupt &&
-    !busy &&
-    !board.doomsday &&
-    board.assembles < ASSEMBLE_LIMIT &&
-    board.clock < CLOCK_START &&
-    me.cash >= ASSEMBLE_COST &&
-    !board.assembledThisRound.includes(me.id);
-
   const act = (a: Action) => void play(a);
+  const inRaid = board.phase === 'battle' || board.phase === 'results';
+  const myRaid = inRaid && meId ? board.raids.find((r) => r.attacker === meId) ?? null : null;
+  const theirRaid = inRaid && meId ? board.raids.find((r) => r.defender === meId) ?? null : null;
+  // Spectators watch the first duel.
+  const watchA = !meId && inRaid ? board.raids[0] ?? null : null;
+  const watchB = !meId && inRaid && watchA ? board.raids.find((r) => r.attacker === watchA.defender) ?? null : null;
+  const mainRaid = myRaid ?? watchA;
+  const sideRaid = theirRaid ?? watchB;
+  const live = board.phase === 'battle';
+  const mainFrame = useRaid(mainRaid, board.phaseStartedAt, clockOffset, { live, sound: true });
+  const sideFrame = useRaid(sideRaid, board.phaseStartedAt, clockOffset, { live, sound: false });
+
+  // Build-phase ghost.
+  let ghost: Ghost | null = null;
+  if (board.phase === 'build' && me && hover && tool) {
+    if (tool.type === 'place') {
+      ghost = { kind: tool.kind, x: hover.x, y: hover.y, ok: placementError(me.base, tool.kind, hover.x, hover.y) === null };
+    } else {
+      const b = me.base.find((x) => x.id === tool.id);
+      if (b) ghost = { kind: b.kind, x: hover.x, y: hover.y, ok: placementError(me.base, b.kind, hover.x, hover.y, b.id) === null };
+    }
+  }
+
+  const onBuildTile = async (x: number, y: number) => {
+    if (!me || !tool) return;
+    if (tool.type === 'place') {
+      if (placementError(me.base, tool.kind, x, y)) return;
+      if (await play({ t: 'place', kind: tool.kind, x, y })) sfx.build();
+      // Keep placing Barriers in a row; other buildings are one at a time.
+      if (tool.kind !== 'wall') setTool(null);
+    } else {
+      const b = me.base.find((z) => z.id === tool.id);
+      if (!b || placementError(me.base, b.kind, x, y, b.id)) return;
+      await play({ t: 'move', id: tool.id, x, y });
+      setTool(null);
+    }
+  };
+
+  const onDropTile = async (x: number, y: number) => {
+    if (!myRaid || !pick || !inDropZone(x, y)) return;
+    const left = pick === 'hero' ? (myRaid.heroReady ? 1 : 0) : myRaid.army[pick];
+    if (left < 1) return;
+    const n = pick === 'hero' ? 1 : Math.min(count, left);
+    if (await play({ t: 'drop', unit: pick, x, y, n })) sfx.drop();
+    if (pick === 'hero') setPick(null);
+  };
+
+  const opponentName = (id: string) => (id === 'dread' ? "Baron Dread's outpost" : `${board.players[id]?.name ?? '?'}'s base`);
+  const secsLeft = Math.ceil(msLeft / 1000);
+  const total = board.phase === 'build' ? (board.round === 1 ? TIMERS.firstBuild : TIMERS.build) : board.phase === 'battle' ? TIMERS.battle : TIMERS.results;
 
   return (
-    <div className={`dd ${board.doomsday ? 'dd--doomsday' : ''}`}>
+    <div className={`dd sg sg--${board.phase}`}>
       <header className="dd-bar">
         <div className="dd-bar__title">
-          <span className="dd-bar__eyebrow">akipoly: doomsday · omega assembly</span>
+          <span className="dd-bar__eyebrow">akipoly: doomsday · siege</span>
           <h2>{title}</h2>
         </div>
         <dl className="dd-bar__stats">
           <div>
             <dt>round</dt>
             <dd key={board.round} className="dd-pop">
-              {board.round}
+              {board.round}/{board.rounds}
             </dd>
           </div>
-          <div>
-            <dt>the rift</dt>
-            <dd key={board.rift} className="dd-pop">
-              ₡{board.rift}
-            </dd>
+          <div className={`sg-phase sg-phase--${board.phase}`}>
+            <dt>{PHASE_LABEL[board.phase]}</dt>
+            <dd>{board.deadline !== null ? `${secsLeft}s` : '—'}</dd>
           </div>
           <div className="dd-bar__pot">
             <dt>pot</dt>
@@ -128,52 +208,95 @@ export function GameTable({ title, board, roll, meId, pot, prize, ended, msLeft,
         </dl>
         <MuteButton />
       </header>
+      {board.deadline !== null && (
+        <div className={`sg-clock ${secsLeft <= 5 ? 'sg-clock--urgent' : ''}`} aria-hidden="true">
+          <i style={{ width: `${Math.max(0, Math.min(100, (msLeft * 100) / total))}%` }} />
+        </div>
+      )}
 
-      <div className="dd-main">
-        <section className="dd-stage" ref={stageRef} aria-label="Board">
-          <Board3D
-            board={board}
-            meId={meId}
-            selected={selected}
-            onSelect={setSelected}
-            dice={dice}
-            tumbling={tumbling}
-            rollKey={String(board.rollSeq)}
-            shake={moment?.kind === 'doom'}
-          />
-          <MomentLayer board={board} meId={meId} moment={moment} onSkip={skip} />
-
-          {!ended && (
-            <div className="dd-hud">
-              <HeroSpotlight board={board} meId={meId} />
-              <ActionPanel board={board} roll={roll} meId={active} msLeft={msLeft} busy={busy} play={act} />
-              <DoomClock board={board} canAssemble={canAssemble} onAssemble={() => act({ t: 'assemble' })} />
+      <div className="dd-main sg-main">
+        <section className="dd-stage sg-stage" ref={stageRef} aria-label="Battlefield">
+          {board.phase === 'build' && me && (
+            <div className="sg-buildview">
+              <Field3D
+                size="lg"
+                mode="edit"
+                buildings={me.base}
+                ownerHero={me.hero}
+                ghost={ghost}
+                selectedId={selected}
+                onTile={(x, y) => void onBuildTile(x, y)}
+                onHover={setHover}
+                onBuilding={(id) => {
+                  if (tool) return;
+                  setSelected(id === selected ? null : id);
+                }}
+                label="Your base"
+              />
+              <BuildPanel
+                board={board}
+                me={me}
+                tool={tool}
+                setTool={setTool}
+                selected={selected}
+                setSelected={setSelected}
+                busy={busy}
+                play={act}
+              />
             </div>
           )}
-          {!meId && !ended && <p className="dd-me-hint">you are watching this table.</p>}
-          {me?.bankrupt && !ended && <p className="dd-me-hint">you are bankrupt — spectate till the end.</p>}
-          {active && !ended && <p className="dd-me-hint">tap any tile for details, upgrades and mortgages · move the mouse to tilt the board</p>}
+          {board.phase === 'build' && !me && <p className="sg-hint sg-hint--big">players are building their bases…</p>}
+
+          {inRaid && (
+            <>
+              <ScoreBar board={board} mine={mainRaid} theirs={sideRaid} myFrame={mainFrame} theirFrame={sideFrame} />
+              <div className="sg-arena">
+                {mainRaid && (
+                  <div className="sg-arena__main">
+                    <Field3D
+                      size="lg"
+                      mode={myRaid && live ? 'raid' : 'watch'}
+                      buildings={mainRaid.base}
+                      frame={mainFrame}
+                      attackerHero={mainRaid.attackerHero}
+                      armed={!!myRaid && live && !!pick}
+                      onTile={myRaid && live ? (x, y) => void onDropTile(x, y) : undefined}
+                      label={myRaid ? `your raid on ${opponentName(mainRaid.defender)}` : `${board.players[mainRaid.attacker]?.name} raids ${opponentName(mainRaid.defender)}`}
+                    />
+                  </div>
+                )}
+                <div className="sg-arena__side">
+                  {sideRaid ? (
+                    <Field3D
+                      size="sm"
+                      mode="watch"
+                      buildings={sideRaid.base}
+                      frame={sideFrame}
+                      attackerHero={sideRaid.attackerHero}
+                      label={myRaid ? `${board.players[sideRaid.attacker]?.name} raids you` : `${board.players[sideRaid.attacker]?.name} raids back`}
+                    />
+                  ) : (
+                    <p className="sg-hint">No one raids your base this round.</p>
+                  )}
+                  {board.phase === 'battle' && myRaid && (
+                    <BattlePanel raid={myRaid} pick={pick} setPick={setPick} count={count} setCount={setCount} />
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+          {board.phase === 'results' && showResults && <RoundResults board={board} meId={meId} onClose={() => setShowResults(false)} />}
         </section>
 
-        <PlayersRail
-          board={board}
-          roll={roll}
-          meId={active}
-          busy={busy}
-          gameId={rail.gameId}
-          roundsContract={rail.roundsContract}
-          play={act}
-          onTrade={setTradeWith}
-        />
+        <SiegeRail board={board} meId={meId} />
       </div>
 
-      {selected !== null && (
-        <TileSheet board={board} tile={selected} meId={active} busy={busy} play={act} onClose={() => setSelected(null)} />
-      )}
-      {tradeWith && active && board.players[tradeWith] && (
-        <TradeModal board={board} meId={active} withId={tradeWith} busy={busy} play={play} onClose={() => setTradeWith(null)} />
-      )}
       {ended && <Victory board={board} meId={meId} prize={prize} onLeave={onLeave} />}
+      {me && board.phase === 'build' && board.round === 1 && (
+        <p className="dd-me-hint">
+          {HEROES[me.hero].name}: {HEROES[me.hero].power} · tip: guard your {BUILDINGS.core.name} with Barriers and defenses.
+        </p>
+      )}
     </div>
   );
 }
@@ -185,35 +308,36 @@ interface Props {
 }
 
 export default function LiveGame({ lobby, game, onLeave }: Props) {
-  const { session, clockOffset, request, toast } = useGameSocket();
+  const { clockOffset, request, toast } = useGameSocket();
   const board = game.board;
   const msLeft = useMsLeft(board.deadline, clockOffset);
   const [busy, setBusy] = useState(false);
 
   const play = useCallback(
     async (action: Action): Promise<boolean> => {
-      setBusy(true);
-      sfx.click();
+      // Drops must not wait on each other: the raid clock is running.
+      const blocking = action.t !== 'drop';
+      if (blocking) setBusy(true);
+      if (action.t !== 'drop') sfx.click();
       try {
         await request({ type: 'game.act', gameId: game.id, action });
-        if (action.t === 'buy' || action.t === 'build') sfx.buy();
         return true;
       } catch (err) {
         toast((err as Error).message);
         return false;
       } finally {
-        setBusy(false);
+        if (blocking) setBusy(false);
       }
     },
     [request, toast, game.id],
   );
 
   return (
-    <GameTable
+    <SiegeTable
       title={lobby.name}
       board={board}
-      roll={game.roll}
       meId={game.me?.userId ?? null}
+      clockOffset={clockOffset}
       pot={formatUsdc(game.pot)}
       prize={formatUsdc(BigInt(game.pot) - BigInt(game.fee))}
       ended={game.status === 'finished' || board.phase === 'over'}
@@ -221,7 +345,6 @@ export default function LiveGame({ lobby, game, onLeave }: Props) {
       busy={busy}
       play={play}
       onLeave={onLeave}
-      rail={{ gameId: game.id, roundsContract: session?.vrfContracts.rounds ?? null }}
     />
   );
 }

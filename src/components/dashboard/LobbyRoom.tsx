@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { HeroId, LobbyView } from '../../../backend/src/shared/protocol';
-import { HEROES, HERO_IDS } from '../../../backend/src/shared/board';
-import HeroArt from '../../features/board/HeroArt';
+import { HEROES, HERO_IDS } from '../../../backend/src/shared/siege';
+import HeroArt from '../../features/siege/HeroArt';
 import { useCountdown, useGameSocket } from '../../features/game/GameSocket';
 import { usePayUsdc } from '../../features/game/usePayUsdc';
 import { formatUsdc, network } from '../../lib/arc';
@@ -120,9 +120,9 @@ export default function LobbyRoom({ lobby, onLeave }: Props) {
       </div>
 
       <p className="dash__copy">
-        pick your hero, then press ready to pay the buy-in. when everyone is ready the dice start rolling: buy,
-        build and trade across the multiverse before Baron Dread&apos;s Doomsday Clock runs out. last hero solvent — or
-        the richest when the clock hits zero — takes the pot.
+        pick your hero, then press ready to pay the buy-in. each of the 5 rounds you build and upgrade your base,
+        train an army, then raid your opponent while they raid you — at the same time. the deeper, faster raid wins
+        the crown. most crowns after 5 rounds takes the pot.
       </p>
 
       {me && open && (

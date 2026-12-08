@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { HEROES, heroArt, type HeroId, type HeroView } from '../../../backend/src/shared/board';
+import { HEROES, heroArt, type HeroId, type HeroView } from '../../../backend/src/shared/siege';
 
 const TURNTABLE: HeroView[] = ['front', 'three_quarter', 'side', 'back'];
 

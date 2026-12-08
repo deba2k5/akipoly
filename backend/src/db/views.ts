@@ -45,7 +45,8 @@ import type {
   RollView,
   RoundPhase,
 } from '../shared/protocol.js';
-import { diceFromWord } from '../shared/board.js';
+/** Dice of a dice-era roll, for reviews of old games: d1 = word % 6 + 1, d2 = (word / 6) % 6 + 1. */
+const diceFromWord = (word: bigint): [number, number] => [Number(word % 6n) + 1, Number((word / 6n) % 6n) + 1];
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
@@ -146,28 +147,9 @@ export async function loadGame(db: Db, gameId: string): Promise<LoadedGame | nul
       state: GameState | null;
     }>(`select id, lobby_id, status, pot, fee, winner_user_id, state from public.games where id = $1`, [gameId])
   ).rows[0];
-  if (!g || !g.state) return null; // pre-board (high/low) games have no board to show
-
-  const current = (
-    await db.query<{ round_number: number; phase: RoundPhase; phase_ends_at: Date } & VrfColumns>(
-      `select round_number, phase, phase_ends_at, ${VRF_COLUMNS}
-         from public.rounds where game_id = $1 order by round_number desc limit 1`,
-      [gameId],
-    )
-  ).rows[0];
-
-  let roll: RollView | null = null;
-  if (current) {
-    const vrf = vrfOf(current);
-    roll = {
-      number: current.round_number,
-      phase: current.phase,
-      // Unknown to everyone until the VRF answers.
-      dice: vrf && current.phase !== 'drawing' ? diceFromWord(BigInt(vrf.randomWord)) : null,
-      vrf,
-      phaseEndsAt: current.phase_ends_at.toISOString(),
-    };
-  }
+  // Only siege games have a live view; older games are shown through their review.
+  if (!g || !g.state || (g.state as { kind?: string }).kind !== 'siege') return null;
+  const roll: RollView | null = null;
 
   return {
     view: {

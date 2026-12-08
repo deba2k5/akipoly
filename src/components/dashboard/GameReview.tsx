@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { GameReview as Review, LedgerEntry } from '../../../backend/src/shared/protocol';
-import { HEROES } from '../../../backend/src/shared/board';
+import { HEROES } from '../../../backend/src/shared/siege';
 import { useGameSocket } from '../../features/game/GameSocket';
 import { addressUrl, formatUsdc, readRoundDraw, txUrl } from '../../lib/arc';
 import { verifyVrfRound } from '../../lib/fairness';
-import { cr } from '../../features/board/layout';
+import { cr } from '../../features/siege/BuildPanel';
 
 interface Props {
   gameId: string;
@@ -124,16 +124,20 @@ export default function GameReview({ gameId, onBack }: Props) {
             {usdc(money.net >= 0n ? money.net : -money.net)}
           </strong>
         </div>
-        <div className="review__stat">
-          <span>dice rolls</span>
-          <strong>{review.rolls.length}</strong>
-        </div>
-        <div className="review__stat">
-          <span>verified on Arc</span>
-          <strong>
-            {verified}/{review.rolls.length}
-          </strong>
-        </div>
+        {review.rolls.length > 0 && (
+          <>
+            <div className="review__stat">
+              <span>dice rolls</span>
+              <strong>{review.rolls.length}</strong>
+            </div>
+            <div className="review__stat">
+              <span>verified on Arc</span>
+              <strong>
+                {verified}/{review.rolls.length}
+              </strong>
+            </div>
+          </>
+        )}
         <div className="review__stat">
           <span>pot · fee</span>
           <strong>
@@ -159,8 +163,10 @@ export default function GameReview({ gameId, onBack }: Props) {
                 <small>
                   {p.hero ? HEROES[p.hero].name : 'hero'}
                   {p.eliminatedRound !== null
-                    ? ` · bankrupt in round ${p.eliminatedRound}`
-                    : p.netWorth !== null
+                    ? ` · out in round ${p.eliminatedRound}`
+                    : p.netWorth !== null && review.rolls.length === 0
+                      ? ` · ${Math.floor(p.netWorth / 1000)} crowns, ${p.netWorth % 1000}% total destruction`
+                      : p.netWorth !== null
                       ? ` · net worth ${cr(p.netWorth)}`
                       : review.status === 'live'
                         ? ' · still in'
@@ -172,6 +178,7 @@ export default function GameReview({ gameId, onBack }: Props) {
         </ul>
       </section>
 
+      {review.rolls.length > 0 && (
       <section aria-labelledby="review-dice">
         <h3 id="review-dice" className="review__title">
           dice, drawn on-chain
@@ -213,6 +220,7 @@ export default function GameReview({ gameId, onBack }: Props) {
           </a>
         </p>
       </section>
+      )}
 
       {review.log.length > 0 && (
         <section aria-labelledby="review-log">

@@ -6,11 +6,11 @@
  * browser. Money is always a string of USDC base units (6 decimals).
  */
 import { z } from 'zod';
-import { HERO_IDS, type HeroId } from './board.js';
-import type { Action, GameState, Offer } from '../domain/engine.js';
+import { BUILDING_KINDS, GRID, HERO_IDS, MAX_DROP, TROOP_KINDS, type BuildingKind, type HeroId, type TroopKind } from './siege.js';
+import type { Action, GameState } from '../domain/engine.js';
 
 export { BALL_MAX, BALL_MIN, MAX_PLAYERS } from './constants.js';
-export type { Action, GameState, HeroId, Offer };
+export type { Action, GameState, HeroId };
 
 /** Legacy high/low call; kept for old games in reviews. */
 export type Direction = 'higher' | 'lower';
@@ -21,42 +21,27 @@ const txHash = z.string().regex(/^0x[0-9a-fA-F]{64}$/, 'invalid tx hash');
 const displayName = z.string().trim().min(1).max(32);
 const reqId = z.string().max(64).optional();
 const hero = z.enum(HERO_IDS as [HeroId, ...HeroId[]]);
-const tile = z.number().int().min(0).max(31);
-const credits = z.number().int().min(0).max(10_000_000);
-const playerId = z.string().min(1).max(256);
-const tradeSide = z.object({
-  cash: credits,
-  tiles: z.array(tile).max(32),
-  passes: z.number().int().min(0).max(32),
-});
-const offerId = z.object({ id: z.number().int().min(1) });
+const coord = z.number().int().min(0).max(GRID - 1);
+const buildingId = z.number().int().min(1).max(1_000_000);
+const troop = z.enum(TROOP_KINDS as [TroopKind, ...TroopKind[]]);
+const placeable = z.enum(BUILDING_KINDS.filter((k) => k !== 'core') as [BuildingKind, ...BuildingKind[]]);
 
-/** Everything a player can do on the board. Validated again by the engine. */
+/** Everything a player can do in a siege. Validated again by the engine. */
 export const actionSchema = z.discriminatedUnion('t', [
-  z.object({ t: z.literal('roll') }),
-  z.object({ t: z.literal('accept') }),
-  z.object({ t: z.literal('reroll') }),
-  z.object({ t: z.literal('stretch'), dir: z.union([z.literal(1), z.literal(-1)]) }),
-  z.object({ t: z.literal('aim'), total: z.number().int().min(2).max(12) }),
-  z.object({ t: z.literal('buy') }),
-  z.object({ t: z.literal('decline') }),
-  z.object({ t: z.literal('bid'), amount: credits }),
-  z.object({ t: z.literal('build'), tile }),
-  z.object({ t: z.literal('sell'), tile }),
-  z.object({ t: z.literal('mortgage'), tile }),
-  z.object({ t: z.literal('unmortgage'), tile }),
-  z.object({ t: z.literal('bail') }),
-  z.object({ t: z.literal('pass') }),
-  z.object({ t: z.literal('power'), target: playerId.optional() }),
-  z.object({ t: z.literal('jump'), tile }),
-  z.object({ t: z.literal('pay') }),
-  z.object({ t: z.literal('bankrupt') }),
-  z.object({ t: z.literal('end') }),
-  z.object({ t: z.literal('assemble') }),
-  z.object({ t: z.literal('offer'), to: playerId, give: tradeSide, get: tradeSide }),
-  z.object({ t: z.literal('acceptOffer') }).merge(offerId),
-  z.object({ t: z.literal('declineOffer') }).merge(offerId),
-  z.object({ t: z.literal('cancelOffer') }).merge(offerId),
+  z.object({ t: z.literal('place'), kind: placeable, x: coord, y: coord }),
+  z.object({ t: z.literal('move'), id: buildingId, x: coord, y: coord }),
+  z.object({ t: z.literal('upgrade'), id: buildingId }),
+  z.object({ t: z.literal('sell'), id: buildingId }),
+  z.object({ t: z.literal('train'), unit: troop, n: z.number().int().min(1).max(50) }),
+  z.object({ t: z.literal('untrain'), unit: troop, n: z.number().int().min(1).max(50) }),
+  z.object({ t: z.literal('ready'), ready: z.boolean() }),
+  z.object({
+    t: z.literal('drop'),
+    unit: z.union([troop, z.literal('hero')]),
+    x: coord,
+    y: coord,
+    n: z.number().int().min(1).max(MAX_DROP),
+  }),
 ]);
 
 export const clientMessageSchema = z.discriminatedUnion('type', [

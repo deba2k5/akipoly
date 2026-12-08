@@ -100,6 +100,24 @@ export const sfx = {
     tone(110, 0, 0.9, 'sawtooth', 0.08, 40);
     noise(0, 0.6, 0.06);
   },
+  /** A building collapses. */
+  boom: () => {
+    noise(0, 0.35, 0.07);
+    tone(90, 0, 0.3, 'sawtooth', 0.05, 40);
+  },
+  /** Troops hit the ground. */
+  drop: () => {
+    tone(300, 0, 0.06, 'square', 0.03, 520);
+    noise(0.03, 0.08, 0.03);
+  },
+  /** Arc Coil / Sky Lance fire. */
+  zap: () => tone(1200, 0, 0.07, 'sawtooth', 0.02, 300),
+  /** Something was built or upgraded. */
+  build: () => {
+    tone(392, 0, 0.06, 'square', 0.04);
+    tone(523, 0.06, 0.06, 'square', 0.04);
+    noise(0, 0.05, 0.03);
+  },
   win: () => {
     [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, i * 0.11, 0.22, 'square', 0.05));
   },

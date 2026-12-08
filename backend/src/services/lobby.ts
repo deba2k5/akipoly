@@ -16,7 +16,7 @@ import { lobbiesChanged } from '../events.js';
 import { enqueuePayouts, recordTransfer } from './payouts.js';
 import { startGame } from './game.js';
 import { MAX_PLAYERS } from '../shared/protocol.js';
-import type { HeroId } from '../shared/board.js';
+import type { HeroId } from '../shared/siege.js';
 
 interface LobbyRow {
   id: string;

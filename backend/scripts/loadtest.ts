@@ -1,8 +1,8 @@
 /**
  * Load test: N tables × M players play full games through the real services,
  * scheduler and push hub against a THROWAWAY Postgres. Players are fake
- * sockets that react to pushed board views like the web client does (roll,
- * buy what they can afford, pay debts, end the turn). No chain calls: buy-ins
+ * sockets that react to pushed board views like the web client does (train,
+ * ready up, drop troops in the raid). No chain calls: buy-ins
  * are marked paid in SQL and VRF dice are answered by an in-process stand-in
  * after LOADTEST_VRF_MS (400).
  *
@@ -128,7 +128,8 @@ class FakeSocket {
     gameIds.add(game.id);
     if (game.status === 'finished') finished.add(game.id);
     const b = game.board;
-    const phaseKey = `${b.turnNo}:${b.phase}:${b.rollSeq}`;
+    if (!b) return;
+    const phaseKey = `${b.round}:${b.phase}`;
     if (phaseKey === this.lastKey) return;
     // Scheduler lateness: how long after the previous deadline the next phase showed up.
     if (this.lastDeadline && this.session.userId?.endsWith(':0')) {
@@ -138,15 +139,15 @@ class FakeSocket {
     this.lastKey = phaseKey;
     this.lastDeadline = b.deadline;
     const me = this.session.userId!;
-    if (b.turn !== me || b.phase === 'over') return;
-    const p = b.players[me]!;
-    const tile = b.tiles[p.pos];
+    if (b.phase === 'over' || !b.players[me]) return;
     let action: Action | null = null;
-    if (b.phase === 'pre') action = { t: 'roll' };
-    else if (b.phase === 'dice') action = { t: 'accept' };
-    else if (b.phase === 'buy') action = p.cash > 400 && tile ? { t: 'buy' } : { t: 'decline' };
-    else if (b.phase === 'debt') action = p.cash >= (b.debt?.amount ?? 0) ? { t: 'pay' } : { t: 'bankrupt' };
-    else if (b.phase === 'post') action = { t: 'end' };
+    if (b.phase === 'build') {
+      // Train a few troops and ready up; the server keeps the starter base.
+      this.play(game.id, { t: 'train', unit: 'trooper', n: 5 });
+      action = { t: 'ready', ready: true };
+    } else if (b.phase === 'battle' && b.raids.some((r) => r.attacker === me)) {
+      action = { t: 'drop', unit: 'trooper', x: 0, y: 7, n: 5 };
+    }
     if (action) this.play(game.id, action);
   }
 

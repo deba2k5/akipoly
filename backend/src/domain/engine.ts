@@ -1,1208 +1,523 @@
 /**
- * AKIPOLY: DOOMSDAY — the pure game engine.
+ * AKIPOLY: DOOMSDAY — Siege engine. Pure and deterministic.
  *
  * No I/O and no clock of its own: every function takes the current state and
- * `now` (ms) and returns a NEW state. All randomness comes from VRF words passed
- * to applyDice, so a game can be replayed from its actions and words.
+ * `now` and returns a new state (the input is never mutated). The service
+ * stores the result as games.state and mirrors `deadline` into the scheduler.
  *
- * Turn phases:
- *   pre ──roll──▶ rolling ──VRF word──▶ [dice] ──▶ move + land ──▶ buy / auction / debt ──▶ post ──end──▶ next pre
- *   (doubles send you back to `pre` for another roll; three doubles go to the Vault)
+ *   build  (everyone edits their own base and trains troops at the same time)
+ *     → battle  (paired players raid each other's base simultaneously)
+ *     → results (crowns and loot) → next round's build … → over
  *
- * The service layer persists the state, asks the chain for a word whenever
- * `rollSeq` goes up, and calls applyTimeout when `deadline` passes.
+ * Raids are scored by domain/battle.ts from the defender's base snapshot and
+ * the timestamped drops, so the outcome never depends on who watched what.
  */
 import {
-  ASSEMBLE_COST,
-  ASSEMBLE_LIMIT,
-  BOARD_SIZE,
-  CLOCK_START,
-  DECKS,
-  DOOMSDAY_RENT_X,
-  DOOM_EVENTS,
-  DOOM_EVENT_AT,
+  BATTLE_TICKS,
+  BUILDINGS,
+  DREAD_WIN_AT,
   GAME_ROUNDS,
   HEROES,
-  LAB_MULT,
-  LAB_TILES,
+  LOOT_RATE,
+  MAX_DROP,
   MAX_LEVEL,
-  MAX_OPEN_OFFERS,
-  MORTGAGE_INTEREST,
-  FORGE_BONUS,
-  ONYX_DISCOUNT,
-  OWNABLE_TILES,
-  SET_TILES,
-  START_BONUS,
-  START_CASH,
-  TILES,
+  ROUND_INCOME,
+  SELL_REFUND,
+  START_CREDITS,
+  TICK_MS,
   TIMERS,
-  TRAVEL_RENT,
-  TRAVEL_TILES,
-  UNSTABLE_RENT_X,
-  VAULT_BAIL,
-  VAULT_MAX_TRIES,
-  VAULT_TILE,
-  WORD_BITS,
-  diceFromWord,
-  isOwnable,
-  pickFromWord,
-  type DeckId,
-  type DoomEventId,
+  TROOP_KINDS,
+  UNITS,
+  WIN_BONUS,
+  buildCost,
+  heroMods,
+  inBuildArea,
+  inDropZone,
+  type BuildingKind,
   type HeroId,
-  type SetId,
-} from '../shared/board.js';
+  type TroopKind,
+  type UnitKind,
+} from '../shared/siege.js';
+import { compareRaids, resolveBattle, type BattleResult, type Building, type Drop } from './battle.js';
+
+export type { Building, Drop, BattleResult };
 
 export class EngineError extends Error {}
 const fail = (message: string): never => {
   throw new EngineError(message);
 };
 
+/** Baron Dread's outpost: the odd player out raids it. */
+export const DREAD = 'dread';
+
 // ---------------------------------------------------------------- state
 
-export type Phase = 'pre' | 'rolling' | 'dice' | 'buy' | 'auction' | 'debt' | 'post' | 'over';
+export type Phase = 'build' | 'battle' | 'results' | 'over';
+export type Army = Record<TroopKind, number>;
 
-export interface PlayerState {
+export interface Player {
   id: string;
   name: string;
   hero: HeroId;
-  pos: number;
-  cash: number;
-  bankrupt: boolean;
-  /** Final place; set on bankruptcy or at the end. */
+  credits: number;
+  base: Building[];
+  nextId: number;
+  army: Army;
+  crowns: number;
+  /** Sum of the destruction of every raid this player made. */
+  destructionTotal: number;
+  /** Done building for this round. */
+  ready: boolean;
+  /** Credits earned at the start of the current round. */
+  lastIncome: number;
   placement: number | null;
-  /** Round the player went bankrupt in. */
-  outRound: number | null;
-  inVault: boolean;
-  vaultTries: number;
-  vaultPasses: number;
-  /** Hero power uses left (0 for passives). */
-  powerLeft: number;
-  shield: boolean;
-  veil: boolean;
 }
 
-export interface TileState {
-  owner: string | null;
-  level: number;
-  mortgaged: boolean;
-  /** Torn open by an Incursion: double rent for the rest of the game. */
-  unstable: boolean;
+export interface Raid {
+  attacker: string;
+  /** Player id or DREAD. */
+  defender: string;
+  /** Defender's base as it stood when the battle began. */
+  base: Building[];
+  defenderHero: HeroId | null;
+  attackerHero: HeroId;
+  /** Troops still in the attacker's hangars for this raid. */
+  army: Army;
+  heroReady: boolean;
+  drops: Drop[];
+  result: BattleResult | null;
+  /** Credits taken from the defender. */
+  loot: number;
 }
 
-export interface TradeSide {
-  cash: number;
-  tiles: number[];
-  passes: number;
+export interface Duel {
+  a: string;
+  /** Player id or DREAD. */
+  b: string;
+  /** Winner's id, or null for a draw / a failed raid on Dread. */
+  winner: string | null;
 }
 
-export interface Offer {
-  id: number;
-  from: string;
-  to: string;
-  /** What `from` hands over. */
-  give: TradeSide;
-  /** What `from` asks for in return. */
-  get: TradeSide;
-}
+export type LogKind = 'info' | 'build' | 'battle' | 'crown' | 'loot';
 
-export type Payee = { to: 'bank' } | { to: 'rift' } | { to: 'player'; id: string } | { to: 'each'; ids: string[] };
-
-export interface Debt {
-  amount: number;
-  payee: Payee;
-  reason: string;
-  /** What happens once it is paid: finish the landing, or move out of the Vault. */
-  resume: 'after' | 'vaultMove';
-}
-
-export interface Auction {
-  tile: number;
-  bid: number;
-  bidder: string | null;
-  endsAt: number;
-}
-
-export type LogKind = 'move' | 'buy' | 'rent' | 'card' | 'doom' | 'vault' | 'trade' | 'power' | 'bank' | 'info';
-export interface LogEntry {
+export interface LogLine {
   n: number;
   kind: LogKind;
   text: string;
 }
 
 export interface GameState {
-  v: 1;
-  /** Seat order. */
-  order: string[];
-  players: Record<string, PlayerState>;
-  /** Index = tile; null for tiles nobody can own. */
-  tiles: (TileState | null)[];
-  turn: string;
-  turnNo: number;
-  round: number;
+  kind: 'siege';
   phase: Phase;
-  /** ms epoch when the current phase times out; null while waiting on the chain. */
+  round: number;
+  rounds: number;
+  order: string[];
+  players: Record<string, Player>;
+  /** Epoch ms the current phase began (raid tick 0 for battles). */
+  phaseStartedAt: number;
+  /** Epoch ms the phase timer runs out. */
   deadline: number | null;
-  dice: [number, number] | null;
-  /** VRF word behind the latest dice (decimal). */
-  word: string | null;
-  doubles: number;
-  /** The current roll was doubles: roll again after landing. */
-  again: boolean;
-  /** Bumped on every roll request; the service draws one VRF word per value. */
-  rollSeq: number;
-  rollFor: 'move' | 'vault' | 'reroll';
-  jumped: boolean;
-  lastMove: { player: string; from: number; to: number; n: number } | null;
-  auction: Auction | null;
-  debt: Debt | null;
-  /** Taxes and fines pile up here; landing on The Rift collects it. */
-  rift: number;
-  clock: number;
-  assembles: number;
-  assembledThisRound: string[];
-  doomFired: number[];
-  doomsday: boolean;
-  finalRound: number | null;
-  offers: Offer[];
-  offerSeq: number;
-  card: { deck: DeckId; index: number; player: string; n: number } | null;
-  doomEvent: { id: DoomEventId; tiles: number[]; n: number } | null;
-  log: LogEntry[];
-  logSeq: number;
+  raids: Raid[];
+  duels: Duel[];
   winners: string[] | null;
+  log: LogLine[];
+  logSeq: number;
 }
-
-// ---------------------------------------------------------------- actions
 
 export type Action =
-  | { t: 'roll' }
-  | { t: 'accept' }
-  | { t: 'reroll' }
-  | { t: 'stretch'; dir: 1 | -1 }
-  | { t: 'aim'; total: number }
-  | { t: 'buy' }
-  | { t: 'decline' }
-  | { t: 'bid'; amount: number }
-  | { t: 'build'; tile: number }
-  | { t: 'sell'; tile: number }
-  | { t: 'mortgage'; tile: number }
-  | { t: 'unmortgage'; tile: number }
-  | { t: 'bail' }
-  | { t: 'pass' }
-  | { t: 'power'; target?: string }
-  | { t: 'jump'; tile: number }
-  | { t: 'pay' }
-  | { t: 'bankrupt' }
-  | { t: 'end' }
-  | { t: 'assemble' }
-  | { t: 'offer'; to: string; give: TradeSide; get: TradeSide }
-  | { t: 'acceptOffer'; id: number }
-  | { t: 'declineOffer'; id: number }
-  | { t: 'cancelOffer'; id: number };
+  | { t: 'place'; kind: BuildingKind; x: number; y: number }
+  | { t: 'move'; id: number; x: number; y: number }
+  | { t: 'upgrade'; id: number }
+  | { t: 'sell'; id: number }
+  | { t: 'train'; unit: TroopKind; n: number }
+  | { t: 'untrain'; unit: TroopKind; n: number }
+  | { t: 'ready'; ready: boolean }
+  | { t: 'drop'; unit: UnitKind; x: number; y: number; n: number };
 
-// ---------------------------------------------------------------- setup
+// ---------------------------------------------------------------- helpers
 
-export interface Seat {
-  id: string;
-  name: string;
-  hero: HeroId;
-}
-
-export function newGame(seats: readonly Seat[], now: number): GameState {
-  if (seats.length < 2) fail('need at least two players');
-  const players: Record<string, PlayerState> = {};
-  for (const s of seats) {
-    players[s.id] = {
-      id: s.id,
-      name: s.name,
-      hero: s.hero,
-      pos: 0,
-      cash: START_CASH,
-      bankrupt: false,
-      placement: null,
-      outRound: null,
-      inVault: false,
-      vaultTries: 0,
-      vaultPasses: 0,
-      powerLeft: HEROES[s.hero].uses,
-      shield: false,
-      veil: false,
-    };
-  }
-  const s: GameState = {
-    v: 1,
-    order: seats.map((x) => x.id),
-    players,
-    tiles: TILES.map((t) => (isOwnable(t) ? { owner: null, level: 0, mortgaged: false, unstable: false } : null)),
-    turn: seats[0]!.id,
-    turnNo: 1,
-    round: 1,
-    phase: 'pre',
-    deadline: now + TIMERS.pre,
-    dice: null,
-    word: null,
-    doubles: 0,
-    again: false,
-    rollSeq: 0,
-    rollFor: 'move',
-    jumped: false,
-    lastMove: null,
-    auction: null,
-    debt: null,
-    rift: 0,
-    clock: CLOCK_START,
-    assembles: 0,
-    assembledThisRound: [],
-    doomFired: [],
-    doomsday: false,
-    finalRound: null,
-    offers: [],
-    offerSeq: 0,
-    card: null,
-    doomEvent: null,
-    log: [],
-    logSeq: 0,
-    winners: null,
-  };
-  log(s, 'info', `The Doomsday Clock reads ${CLOCK_START}. ${players[s.turn]!.name} rolls first.`);
-  return s;
-}
-
-// ---------------------------------------------------------------- read helpers (shared with the UI)
-
-const roundTo10 = (x: number) => Math.round(x / 10) * 10;
-
-export const aliveIds = (s: GameState) => s.order.filter((id) => !s.players[id]!.bankrupt);
-
-export function ownsSet(s: GameState, id: string, set: SetId): boolean {
-  return SET_TILES[set].every((i) => s.tiles[i]!.owner === id);
-}
-
-export function buildCost(s: GameState, id: string, tile: number): number {
-  const def = TILES[tile]!;
-  if (def.kind !== 'property') return 0;
-  const discount = s.players[id]?.hero === 'sun' && def.set === 'kovara' ? ONYX_DISCOUNT : 1;
-  return Math.round(def.buildCost * discount);
-}
-
-export const mortgageValue = (tile: number) => {
-  const def = TILES[tile]!;
-  return isOwnable(def) ? Math.floor(def.price / 2) : 0;
-};
-export const unmortgageCost = (tile: number) => Math.ceil(mortgageValue(tile) * MORTGAGE_INTEREST);
-
-/** Rent a visitor owes on `tile` right now. */
-export function rentFor(s: GameState, tile: number, diceSum: number): number {
-  const t = s.tiles[tile];
-  const def = TILES[tile]!;
-  if (!t || !t.owner || t.mortgaged) return 0;
-  let rent = 0;
-  if (def.kind === 'property') {
-    rent = t.level > 0 ? def.rent[t.level]! : def.rent[0] * (ownsSet(s, t.owner, def.set) ? 2 : 1);
-  } else if (def.kind === 'travel') {
-    const n = TRAVEL_TILES.filter((i) => s.tiles[i]!.owner === t.owner).length;
-    rent = TRAVEL_RENT[n - 1]!;
-  } else if (def.kind === 'lab') {
-    const n = LAB_TILES.filter((i) => s.tiles[i]!.owner === t.owner).length;
-    rent = diceSum * (n === 2 ? LAB_MULT.both : LAB_MULT.one);
-  }
-  if (t.unstable) rent *= UNSTABLE_RENT_X;
-  if (s.doomsday) rent *= DOOMSDAY_RENT_X;
-  return rent;
-}
-
-/** Cash + property value (half if mortgaged) + upgrades at cost. Decides the winner at Doomsday. */
-export function netWorth(s: GameState, id: string): number {
-  const p = s.players[id];
-  if (!p || p.bankrupt) return 0;
-  let w = p.cash;
-  for (const i of OWNABLE_TILES) {
-    const t = s.tiles[i]!;
-    if (t.owner !== id) continue;
-    const def = TILES[i]!;
-    if (!isOwnable(def)) continue;
-    w += t.mortgaged ? mortgageValue(i) : def.price;
-    if (def.kind === 'property') w += t.level * def.buildCost;
-  }
-  return w;
-}
-
-export function canBuild(s: GameState, id: string, tile: number): string | null {
-  const def = TILES[tile];
-  const t = s.tiles[tile];
-  if (!def || def.kind !== 'property' || !t) return 'only districts can be upgraded';
-  if (t.owner !== id) return 'you do not own this';
-  if (!ownsSet(s, id, def.set)) return 'own the whole set first';
-  if (SET_TILES[def.set].some((i) => s.tiles[i]!.mortgaged)) return 'unmortgage the set first';
-  if (t.level >= MAX_LEVEL) return 'already a Vanguard HQ';
-  if (s.players[id]!.cash < buildCost(s, id, tile)) return 'not enough credits';
-  return null;
-}
-
-export function canMortgage(s: GameState, id: string, tile: number): string | null {
-  const def = TILES[tile];
-  const t = s.tiles[tile];
-  if (!def || !t || !isOwnable(def)) return 'not ownable';
-  if (t.owner !== id) return 'you do not own this';
-  if (t.mortgaged) return 'already mortgaged';
-  if (def.kind === 'property' && SET_TILES[def.set].some((i) => s.tiles[i]!.level > 0)) {
-    return 'sell the upgrades in this set first';
-  }
-  return null;
-}
-
-/** Ask the chain for a word? The service compares rollSeq before and after each call. */
-export const awaitingRoll = (s: GameState) => s.phase === 'rolling';
-
-// ---------------------------------------------------------------- internals
+const clone = <T>(v: T): T => structuredClone(v);
+const emptyArmy = (): Army => ({ trooper: 0, ranger: 0, ram: 0, titan: 0 });
 
 function log(s: GameState, kind: LogKind, text: string) {
   s.logSeq += 1;
   s.log.push({ n: s.logSeq, kind, text });
-  if (s.log.length > 40) s.log.splice(0, s.log.length - 40);
+  if (s.log.length > 60) s.log.splice(0, s.log.length - 60);
 }
 
-const cur = (s: GameState) => s.players[s.turn]!;
-const nameOf = (s: GameState, id: string) => s.players[id]?.name ?? 'someone';
-const tileName = (i: number) => TILES[i]!.name;
-const diceSum = (s: GameState) => (s.dice ? s.dice[0] + s.dice[1] : 0);
-const clone = (s: GameState): GameState => structuredClone(s);
+const nameOf = (s: GameState, id: string) => (id === DREAD ? "Baron Dread's outpost" : (s.players[id]?.name ?? 'someone'));
 
-function setPhase(s: GameState, phase: Phase, now: number) {
+export const playerIds = (s: GameState) => s.order;
+
+export const coreLevel = (base: Building[]) => base.find((b) => b.kind === 'core')?.level ?? 1;
+
+export const countOf = (base: Building[], kind: BuildingKind) => base.filter((b) => b.kind === kind).length;
+
+export const limitOf = (base: Building[], kind: BuildingKind) => BUILDINGS[kind].limit[coreLevel(base) - 1]!;
+
+export function capacity(p: Pick<Player, 'base' | 'hero'>): number {
+  let cap = heroMods(p.hero).capacity;
+  for (const b of p.base) if (b.kind === 'hangar') cap += BUILDINGS.hangar.levels[b.level - 1]!.capacity!;
+  return cap;
+}
+
+export const armySpace = (army: Army) => TROOP_KINDS.reduce((n, k) => n + army[k] * UNITS[k].space, 0);
+
+export function incomeOf(p: Pick<Player, 'base' | 'hero'>): number {
+  let mines = 0;
+  for (const b of p.base) if (b.kind === 'mine') mines += BUILDINGS.mine.levels[b.level - 1]!.income!;
+  return ROUND_INCOME + Math.round(mines * heroMods(p.hero).income);
+}
+
+/** Credits spent on a building so far (all its levels). */
+export function spentOn(b: Building, hero: HeroId): number {
+  let n = 0;
+  for (let l = 1; l <= b.level; l++) n += buildCost(b.kind, l, hero);
+  return n;
+}
+
+/** Why `kind` can't go at (x, y) on this base, or null if it can. `ignore` = a building being moved. */
+export function placementError(base: Building[], kind: BuildingKind, x: number, y: number, ignore?: number): string | null {
+  const size = BUILDINGS[kind].size;
+  for (let dx = 0; dx < size; dx++) {
+    for (let dy = 0; dy < size; dy++) {
+      if (!inBuildArea(x + dx, y + dy)) return 'build inside the base area';
+    }
+  }
+  for (const b of base) {
+    if (b.id === ignore) continue;
+    const s = BUILDINGS[b.kind].size;
+    if (x < b.x + s && b.x < x + size && y < b.y + s && b.y < y + size) return 'that spot is taken';
+  }
+  return null;
+}
+
+/** Round-robin pairing for a round (1-based). An odd player out raids Baron Dread. */
+export function pairings(order: string[], round: number): [string, string][] {
+  const arr = [...order];
+  if (arr.length % 2) arr.push(DREAD);
+  const m = arr.length;
+  const rest = arr.slice(1);
+  const k = (round - 1) % (m - 1);
+  const rot = [...rest.slice(rest.length - k), ...rest.slice(0, rest.length - k)];
+  const full = [arr[0]!, ...rot];
+  const pairs: [string, string][] = [];
+  for (let i = 0; i < m / 2; i++) {
+    const a = full[i]!;
+    const b = full[m - 1 - i]!;
+    pairs.push(a === DREAD ? [b, a] : [a, b]);
+  }
+  return pairs;
+}
+
+/** Baron Dread's outpost, tougher every round. */
+export function dreadBase(round: number): Building[] {
+  const lvl = Math.min(MAX_LEVEL, 1 + Math.floor((round - 1) / 3));
+  const base: Building[] = [];
+  let id = 1;
+  const add = (kind: BuildingKind, x: number, y: number, level = lvl) => base.push({ id: id++, kind, level, x, y });
+  add('core', 7, 7);
+  add('cannon', 5, 5);
+  add('cannon', 10, 10);
+  if (round >= 3) add('coil', 10, 5);
+  if (round >= 4) add('lance', 5, 10);
+  add('mine', 3, 3, 1);
+  add('mine', 12, 12, 1);
+  add('hangar', 12, 3, 1);
+  // A Barrier ring around the core, a level behind the rest.
+  const wl = Math.max(1, lvl - 1);
+  for (let x = 6; x <= 9; x++) {
+    add('wall', x, 6, wl);
+    add('wall', x, 9, wl);
+  }
+  for (const y of [7, 8]) {
+    add('wall', 6, y, wl);
+    add('wall', 9, y, wl);
+  }
+  return base;
+}
+
+function starterBase(): { base: Building[]; nextId: number } {
+  const base: Building[] = [
+    { id: 1, kind: 'core', level: 1, x: 7, y: 7 },
+    { id: 2, kind: 'mine', level: 1, x: 4, y: 4 },
+    { id: 3, kind: 'cannon', level: 1, x: 10, y: 7 },
+    { id: 4, kind: 'hangar', level: 1, x: 4, y: 10 },
+  ];
+  return { base, nextId: 5 };
+}
+
+function setPhase(s: GameState, phase: Phase, now: number, ms: number | null) {
   s.phase = phase;
-  s.deadline =
-    phase === 'rolling' || phase === 'over'
-      ? null
-      : phase === 'auction'
-        ? s.auction!.endsAt
-        : now + TIMERS[phase];
+  s.phaseStartedAt = now;
+  s.deadline = ms === null ? null : now + ms;
 }
 
-function credit(s: GameState, payee: Payee, amount: number) {
-  if (payee.to === 'player') s.players[payee.id]!.cash += amount;
-  else if (payee.to === 'rift') s.rift += amount;
-  else if (payee.to === 'each') {
-    const share = Math.floor(amount / Math.max(1, payee.ids.length));
-    for (const id of payee.ids) s.players[id]!.cash += share;
+/** Raid clock: the tick a drop made at `now` lands on. */
+export const raidTick = (s: Pick<GameState, 'phaseStartedAt'>, now: number) =>
+  Math.max(1, Math.floor((now - s.phaseStartedAt) / TICK_MS) + 1);
+
+// ---------------------------------------------------------------- setup
+
+export function newGame(seats: { id: string; name: string; hero: HeroId }[], now: number): GameState {
+  if (seats.length < 2) fail('need at least two players');
+  const players: Record<string, Player> = {};
+  for (const p of seats) {
+    const { base, nextId } = starterBase();
+    players[p.id] = {
+      id: p.id,
+      name: p.name,
+      hero: p.hero,
+      credits: START_CREDITS,
+      base,
+      nextId,
+      army: emptyArmy(),
+      crowns: 0,
+      destructionTotal: 0,
+      ready: false,
+      lastIncome: 0,
+      placement: null,
+    };
   }
+  const s: GameState = {
+    kind: 'siege',
+    phase: 'build',
+    round: 1,
+    rounds: GAME_ROUNDS,
+    order: seats.map((p) => p.id),
+    players,
+    phaseStartedAt: now,
+    deadline: now + TIMERS.firstBuild,
+    raids: [],
+    duels: [],
+    winners: null,
+    log: [],
+    logSeq: 0,
+  };
+  log(s, 'info', `Round 1 of ${GAME_ROUNDS}: build your base and train an army. Raids start when the timer runs out.`);
+  return s;
 }
 
-/**
- * The turn player pays. Returns true if paid on the spot; false means the game
- * is now in `debt` and continues from `resume` once the player raises the cash.
- */
-function charge(
-  s: GameState,
-  amount: number,
-  payee: Payee,
-  reason: string,
-  resume: Debt['resume'],
-  now: number,
-): boolean {
-  const p = cur(s);
-  if (amount <= 0) return true;
-  if (p.cash >= amount) {
-    p.cash -= amount;
-    credit(s, payee, amount);
-    return true;
+// ---------------------------------------------------------------- phases
+
+function startBattle(s: GameState, now: number) {
+  s.raids = [];
+  s.duels = [];
+  for (const [a, b] of pairings(s.order, s.round)) {
+    const pa = s.players[a]!;
+    const raid = (attacker: Player, defender: string): Raid => {
+      const pd = s.players[defender];
+      return {
+        attacker: attacker.id,
+        defender,
+        base: pd ? clone(pd.base) : dreadBase(s.round),
+        defenderHero: pd?.hero ?? null,
+        attackerHero: attacker.hero,
+        army: clone(attacker.army),
+        heroReady: true,
+        drops: [],
+        result: null,
+        loot: 0,
+      };
+    };
+    s.raids.push(raid(pa, b));
+    if (b !== DREAD) s.raids.push(raid(s.players[b]!, a));
+    s.duels.push({ a, b, winner: null });
   }
-  s.debt = { amount, payee, reason, resume };
-  log(s, 'bank', `${p.name} owes ₡${amount} (${reason}) but has ₡${p.cash}. Raise credits or go bankrupt.`);
-  setPhase(s, 'debt', now);
-  return false;
+  for (const id of s.order) s.players[id]!.ready = false;
+  setPhase(s, 'battle', now, TIMERS.battle);
+  log(s, 'battle', `Round ${s.round}: raids begin! ${s.duels.map((d) => `${nameOf(s, d.a)} ⚔ ${nameOf(s, d.b)}`).join(' · ')}`);
 }
 
-/** Someone who isn't the turn player pays what they can, never into debt. */
-function skim(s: GameState, id: string, amount: number): number {
-  const p = s.players[id]!;
-  const take = Math.max(0, Math.min(p.cash, amount));
-  p.cash -= take;
-  return take;
-}
-
-/** The landing is fully resolved: roll again on doubles, else wrap up the turn. */
-function afterResolve(s: GameState, now: number) {
-  if (s.phase === 'over' || cur(s).bankrupt) return;
-  if (s.again && !cur(s).inVault) {
-    log(s, 'move', `Doubles — ${cur(s).name} rolls again.`);
-    setPhase(s, 'pre', now);
-  } else {
-    setPhase(s, 'post', now);
-  }
-}
-
-function goToVault(s: GameState, now: number) {
-  const p = cur(s);
-  p.pos = VAULT_TILE;
-  p.inVault = true;
-  p.vaultTries = 0;
-  s.doubles = 0;
-  s.again = false;
-  log(s, 'vault', `${p.name} is locked in the Vault.`);
-  setPhase(s, 'post', now);
-}
-
-function move(s: GameState, steps: number, now: number, opts: { doubleRent?: boolean } = {}) {
-  const p = cur(s);
-  const from = p.pos;
-  const to = (((from + steps) % BOARD_SIZE) + BOARD_SIZE) % BOARD_SIZE;
-  if (steps > 0 && from + steps >= BOARD_SIZE) {
-    const bonus = START_BONUS + (p.hero === 'forge' ? FORGE_BONUS : 0);
-    p.cash += bonus;
-    log(s, 'bank', `${p.name} passes Vanguard Tower: +₡${bonus}.`);
-  }
-  p.pos = to;
-  s.lastMove = { player: p.id, from, to, n: s.logSeq + 1 };
-  log(s, 'move', `${p.name} moves to ${tileName(to)}.`);
-  land(s, now, opts);
-}
-
-const moveTo = (s: GameState, target: number, now: number, opts: { doubleRent?: boolean } = {}) =>
-  move(s, (target - cur(s).pos + BOARD_SIZE) % BOARD_SIZE || BOARD_SIZE, now, opts);
-
-function land(s: GameState, now: number, opts: { doubleRent?: boolean }) {
-  const p = cur(s);
-  const i = p.pos;
-  const def = TILES[i]!;
-  if (p.veil) {
-    p.veil = false;
-    log(s, 'power', `${p.name} slips past ${def.name} unseen.`);
-    return afterResolve(s, now);
-  }
-  switch (def.kind) {
-    case 'start':
-    case 'vault':
-      return afterResolve(s, now);
-    case 'rift':
-      if (s.rift > 0) {
-        log(s, 'bank', `${p.name} reaches into the Rift and pulls out ₡${s.rift}.`);
-        p.cash += s.rift;
-        s.rift = 0;
-      }
-      return afterResolve(s, now);
-    case 'throne':
-      log(s, 'vault', `${p.name} kneels at Dread's Throne.`);
-      return goToVault(s, now);
-    case 'tax': {
-      const amount = def.tax === 'flat' ? def.amount : roundTo10((p.cash * def.amount) / 100);
-      log(s, 'bank', `${def.name}: ${p.name} pays ₡${amount} into the Rift.`);
-      if (charge(s, amount, { to: 'rift' }, def.name, 'after', now)) afterResolve(s, now);
-      return;
-    }
-    case 'card':
-      return drawCard(s, def.deck, now);
-    case 'property':
-    case 'travel':
-    case 'lab': {
-      const t = s.tiles[i]!;
-      if (!t.owner) {
-        setPhase(s, 'buy', now);
-        return;
-      }
-      if (t.owner === p.id || t.mortgaged) return afterResolve(s, now);
-      const rent = rentFor(s, i, diceSum(s)) * (opts.doubleRent ? 2 : 1);
-      if (p.shield) {
-        p.shield = false;
-        log(s, 'power', `${p.name}'s shield blocks ₡${rent} rent at ${def.name}.`);
-        return afterResolve(s, now);
-      }
-      log(s, 'rent', `${p.name} pays ₡${rent} rent to ${nameOf(s, t.owner)} at ${def.name}.`);
-      if (charge(s, rent, { to: 'player', id: t.owner }, `rent at ${def.name}`, 'after', now)) afterResolve(s, now);
-      return;
+function resolveRound(s: GameState, now: number) {
+  const creditsBefore = new Map(s.order.map((id) => [id, s.players[id]!.credits]));
+  for (const r of s.raids) {
+    r.result = resolveBattle({ base: r.base, defenderHero: r.defenderHero, attackerHero: r.attackerHero, drops: r.drops });
+    const atk = s.players[r.attacker]!;
+    atk.destructionTotal += r.result.destruction;
+    // Troops that were dropped are spent; the rest go home.
+    atk.army = r.army;
+    const pool = r.defender === DREAD ? 120 * s.round : creditsBefore.get(r.defender)!;
+    r.loot = Math.floor((pool * LOOT_RATE * r.result.destruction) / 100);
+    if (r.defender !== DREAD) r.loot = Math.min(r.loot, s.players[r.defender]!.credits);
+    if (r.loot > 0) {
+      atk.credits += r.loot;
+      if (r.defender !== DREAD) s.players[r.defender]!.credits -= r.loot;
     }
   }
-}
-
-function drawCard(s: GameState, deck: DeckId, now: number) {
-  const p = cur(s);
-  const word = BigInt(s.word ?? '0');
-  const cards = DECKS[deck].cards;
-  const index = pickFromWord(word, WORD_BITS.card, cards.length);
-  s.card = { deck, index, player: p.id, n: s.logSeq + 1 };
-  log(s, 'card', `${DECKS[deck].name}: ${cards[index]}`);
-  const others = aliveIds(s).filter((id) => id !== p.id);
-
-  if (deck === 'incursion') {
-    switch (index) {
-      case 0:
-        return moveTo(s, 0, now);
-      case 1: {
-        const steps = Math.min(...TRAVEL_TILES.map((t) => (t - p.pos + BOARD_SIZE) % BOARD_SIZE || BOARD_SIZE));
-        return move(s, steps, now, { doubleRent: true });
-      }
-      case 2:
-        return move(s, -3, now);
-      case 3:
-        return goToVault(s, now);
-      case 4:
-        p.vaultPasses += 1;
-        return afterResolve(s, now);
-      case 5:
-        p.cash += 150;
-        return afterResolve(s, now);
-      case 6: {
-        const levels = OWNABLE_TILES.reduce((n, i) => n + (s.tiles[i]!.owner === p.id ? s.tiles[i]!.level : 0), 0);
-        if (charge(s, levels * 25, { to: 'rift' }, 'Incursion damage', 'after', now)) afterResolve(s, now);
-        return;
-      }
-      case 7:
-        return moveTo(s, 31, now);
-      case 8: {
-        const free = others.filter((id) => !s.players[id]!.inVault);
-        if (free.length > 0) {
-          const target = s.players[free[pickFromWord(word, WORD_BITS.cardTarget, free.length)]!]!;
-          [p.pos, target.pos] = [target.pos, p.pos];
-          log(s, 'move', `${p.name} and ${target.name} swap places.`);
-        }
-        return afterResolve(s, now);
-      }
-      default: {
-        if (others.length === 0) return afterResolve(s, now);
-        if (charge(s, 50 * others.length, { to: 'each', ids: others }, "Dread's tribute", 'after', now)) {
-          afterResolve(s, now);
-        }
-        return;
-      }
+  const raidOf = (attacker: string) => s.raids.find((r) => r.attacker === attacker)!;
+  for (const d of s.duels) {
+    const ra = raidOf(d.a).result!;
+    if (d.b === DREAD) {
+      d.winner = ra.destruction >= DREAD_WIN_AT ? d.a : null;
+    } else {
+      const c = compareRaids(ra, raidOf(d.b).result!);
+      d.winner = c === 1 ? d.a : c === -1 ? d.b : null;
+    }
+    if (d.winner) {
+      const w = s.players[d.winner]!;
+      w.crowns += 1;
+      w.credits += WIN_BONUS;
+      log(s, 'crown', `${w.name} wins the duel against ${nameOf(s, d.winner === d.a ? d.b : d.a)} (${ra.destruction}% vs ${d.b === DREAD ? `${DREAD_WIN_AT}% needed` : `${raidOf(d.b).result!.destruction}%`}).`);
+    } else {
+      log(s, 'crown', d.b === DREAD ? `${nameOf(s, d.a)} fails to take Baron Dread's outpost (${ra.destruction}%).` : `${nameOf(s, d.a)} and ${nameOf(s, d.b)} draw.`);
     }
   }
-
-  switch (index) {
-    case 0:
-      p.cash += 200;
-      return afterResolve(s, now);
-    case 1:
-      if (charge(s, 100, { to: 'rift' }, 'Med-bay bill', 'after', now)) afterResolve(s, now);
-      return;
-    case 2: {
-      let got = 0;
-      for (const id of others) got += skim(s, id, 50);
-      p.cash += got;
-      return afterResolve(s, now);
-    }
-    case 3:
-      p.vaultPasses += 1;
-      return afterResolve(s, now);
-    case 4:
-      return goToVault(s, now);
-    case 5:
-      p.cash += 100;
-      return afterResolve(s, now);
-    case 6:
-      p.cash += 25;
-      return afterResolve(s, now);
-    case 7:
-      return moveTo(s, 0, now);
-    case 8:
-      if (!s.doomsday) s.clock = Math.min(CLOCK_START, s.clock + 1);
-      return afterResolve(s, now);
-    default:
-      tickClock(s, false);
-      return afterResolve(s, now);
-  }
+  setPhase(s, 'results', now, TIMERS.results);
 }
 
-/** Clock −1. `onWrap`: called as a new round begins (that round becomes the final one at zero). */
-function tickClock(s: GameState, onWrap: boolean) {
-  if (s.doomsday) return;
-  s.clock -= 1;
-  log(s, 'doom', `The Doomsday Clock ticks to ${Math.max(0, s.clock)}.`);
-  if ((DOOM_EVENT_AT as readonly number[]).includes(s.clock) && !s.doomFired.includes(s.clock)) {
-    s.doomFired.push(s.clock);
-    doomEvent(s);
+function nextRound(s: GameState, now: number) {
+  s.round += 1;
+  for (const id of s.order) {
+    const p = s.players[id]!;
+    p.lastIncome = incomeOf(p);
+    p.credits += p.lastIncome;
+    p.ready = false;
   }
-  if (s.clock <= 0) {
-    s.clock = 0;
-    s.doomsday = true;
-    s.finalRound = onWrap ? s.round : s.round + 1;
-    log(s, 'doom', `DOOMSDAY. All rent is tripled. The game ends after round ${s.finalRound}.`);
-  }
+  s.raids = [];
+  s.duels = [];
+  setPhase(s, 'build', now, TIMERS.build);
+  log(s, 'info', `Round ${s.round} of ${s.rounds}: income paid. Build, upgrade and train.`);
 }
 
-function doomEvent(s: GameState) {
-  const word = BigInt(s.word ?? '0');
-  const ids: DoomEventId[] = ['raid', 'levy', 'incursion'];
-  let id = ids[pickFromWord(word, WORD_BITS.doomEvent, ids.length)]!;
-  const tiles: number[] = [];
-
-  if (id === 'raid') {
-    let best = -1;
-    for (const i of OWNABLE_TILES) {
-      const t = s.tiles[i]!;
-      if (t.level > 0 && (best < 0 || t.level >= s.tiles[best]!.level)) best = i;
-    }
-    if (best < 0) id = 'levy';
-    else {
-      s.tiles[best]!.level -= 1;
-      tiles.push(best);
-    }
-  }
-  if (id === 'levy') {
-    for (const pid of aliveIds(s)) s.rift += skim(s, pid, roundTo10(netWorth(s, pid) * 0.05));
-  }
-  if (id === 'incursion') {
-    const open = OWNABLE_TILES.filter((i) => !s.tiles[i]!.unstable);
-    if (open.length > 0) {
-      const a = open.splice(pickFromWord(word, WORD_BITS.doomTargetA, open.length), 1)[0]!;
-      tiles.push(a);
-      if (open.length > 0) tiles.push(open[pickFromWord(word, WORD_BITS.doomTargetB, open.length)]!);
-      for (const i of tiles) s.tiles[i]!.unstable = true;
-    }
-  }
-  s.doomEvent = { id, tiles, n: s.logSeq + 1 };
-  const where = tiles.length ? ` (${tiles.map(tileName).join(', ')})` : '';
-  log(s, 'doom', `BARON DREAD STRIKES. ${DOOM_EVENTS[id]}${where}`);
-}
-
-function startTurn(s: GameState, id: string, now: number) {
-  s.turn = id;
-  s.turnNo += 1;
-  s.doubles = 0;
-  s.again = false;
-  s.jumped = false;
-  s.rollFor = 'move';
-  setPhase(s, 'pre', now);
-}
-
-function nextTurn(s: GameState, now: number) {
-  const p = cur(s);
-  p.shield = false;
-  p.veil = false;
-  if (aliveIds(s).length <= 1) return finish(s);
-  const len = s.order.length;
-  const idx = s.order.indexOf(s.turn);
-  let j = idx;
-  for (let k = 1; k <= len; k++) {
-    j = (idx + k) % len;
-    if (!s.players[s.order[j]!]!.bankrupt) break;
-  }
-  if (j <= idx) {
-    s.round += 1;
-    s.assembledThisRound = [];
-    if (s.doomsday && s.finalRound !== null && s.round > s.finalRound) return finish(s);
-    tickClock(s, true);
-    // Hard cap: whatever cards did to the clock, the last round is always Doomsday.
-    if (!s.doomsday && s.round >= GAME_ROUNDS) {
-      s.clock = 0;
-      s.doomsday = true;
-      s.finalRound = s.round;
-      log(s, 'doom', `DOOMSDAY. All rent is tripled. This is the final round.`);
-    }
-  }
-  startTurn(s, s.order[j]!, now);
-}
-
+/** Most crowns wins; total destruction breaks ties; a full tie shares the pot. */
 function finish(s: GameState) {
-  const alive = aliveIds(s);
-  const worth = new Map(alive.map((id) => [id, netWorth(s, id)]));
-  for (const id of alive) {
-    const w = worth.get(id)!;
-    s.players[id]!.placement = 1 + alive.filter((o) => worth.get(o)! > w).length;
+  const rank = (id: string) => {
+    const p = s.players[id]!;
+    return p.crowns * 100_000 + p.destructionTotal;
+  };
+  for (const id of s.order) {
+    const r = rank(id);
+    s.players[id]!.placement = 1 + s.order.filter((o) => rank(o) > r).length;
   }
-  s.winners = alive.filter((id) => s.players[id]!.placement === 1);
+  s.winners = s.order.filter((id) => s.players[id]!.placement === 1);
   s.phase = 'over';
   s.deadline = null;
-  s.auction = null;
-  s.debt = null;
-  s.offers = [];
-  const names = s.winners.map((id) => nameOf(s, id)).join(' & ');
-  log(s, 'info', s.winners.length === 1 ? `${names} wins the multiverse.` : `${names} share the multiverse.`);
+  log(s, 'info', `${s.winners.map((id) => nameOf(s, id)).join(' & ')} ${s.winners.length > 1 ? 'share' : 'wins'} the siege.`);
 }
 
-function bankrupt(s: GameState, id: string, creditor: string | null, now: number) {
+/** Score for standings: crowns first, destruction second. */
+export const scoreOf = (s: GameState, id: string) => {
   const p = s.players[id]!;
-  p.placement = aliveIds(s).length;
-  p.outRound = s.round;
-  // Upgrades go back to the bank at half price first.
-  for (const i of OWNABLE_TILES) {
-    const t = s.tiles[i]!;
-    const def = TILES[i]!;
-    if (t.owner !== id) continue;
-    if (def.kind === 'property' && t.level > 0) {
-      p.cash += Math.floor((t.level * def.buildCost) / 2);
-      t.level = 0;
+  return p.crowns * 1000 + p.destructionTotal;
+};
+
+// ---------------------------------------------------------------- actions
+
+export function act(prev: GameState, playerId: string, action: Action, now: number): GameState {
+  if (prev.phase === 'over') fail('the game is over');
+  const s = clone(prev);
+  const me = s.players[playerId] ?? fail('you are not at this table');
+
+  if (action.t === 'drop') {
+    if (s.phase !== 'battle') fail('wait for the battle');
+    const raid = s.raids.find((r) => r.attacker === me.id) ?? fail('you have no raid this round');
+    const tick = raidTick(s, now);
+    if (tick >= BATTLE_TICKS) fail('the raid is over');
+    if (!inDropZone(action.x, action.y)) fail('drop troops on the outer ring');
+    if (action.unit === 'hero') {
+      if (!raid.heroReady) fail('your hero is already in the fight');
+      raid.heroReady = false;
+      raid.drops.push({ tick, unit: 'hero', x: action.x, y: action.y, n: 1 });
+      return s;
     }
-    if (creditor) t.owner = creditor;
-    else Object.assign(t, { owner: null, mortgaged: false });
+    const n = Math.min(action.n, MAX_DROP);
+    if (n < 1) fail('drop at least one');
+    if (raid.army[action.unit] < n) fail(`no ${UNITS[action.unit].name}s left`);
+    raid.army[action.unit] -= n;
+    raid.drops.push({ tick, unit: action.unit, x: action.x, y: action.y, n });
+    return s;
   }
-  if (creditor) {
-    const c = s.players[creditor]!;
-    c.cash += Math.max(0, p.cash);
-    c.vaultPasses += p.vaultPasses;
-  }
-  p.cash = 0;
-  p.vaultPasses = 0;
-  p.bankrupt = true;
-  p.inVault = false;
-  s.offers = s.offers.filter((o) => o.from !== id && o.to !== id);
-  log(s, 'bank', `${p.name} is bankrupt${creditor ? ` — everything goes to ${nameOf(s, creditor)}` : ''}.`);
-  if (s.turn === id) {
-    s.debt = null;
-    s.again = false;
-    nextTurn(s, now);
-  } else if (aliveIds(s).length <= 1) finish(s);
-}
 
-function settleDebt(s: GameState, now: number) {
-  const d = s.debt!;
-  const p = cur(s);
-  p.cash -= d.amount;
-  credit(s, d.payee, d.amount);
-  s.debt = null;
-  log(s, 'bank', `${p.name} pays off ₡${d.amount}.`);
-  if (d.resume === 'vaultMove') move(s, diceSum(s), now);
-  else afterResolve(s, now);
-}
-
-function sellAll(s: GameState, id: string) {
-  for (const i of [...OWNABLE_TILES].reverse()) {
-    const t = s.tiles[i]!;
-    const def = TILES[i]!;
-    if (t.owner !== id) continue;
-    if (def.kind === 'property' && t.level > 0) {
-      s.players[id]!.cash += Math.floor((t.level * def.buildCost) / 2);
-      t.level = 0;
-    }
-  }
-  for (const i of OWNABLE_TILES) {
-    const t = s.tiles[i]!;
-    if (t.owner === id && !t.mortgaged) {
-      t.mortgaged = true;
-      s.players[id]!.cash += mortgageValue(i);
-    }
-  }
-}
-
-function requestRoll(s: GameState, rollFor: GameState['rollFor']) {
-  s.rollFor = rollFor;
-  s.rollSeq += 1;
-  s.phase = 'rolling';
-  s.deadline = null;
-}
-
-function startAuction(s: GameState, now: number) {
-  const tile = cur(s).pos;
-  s.auction = { tile, bid: 0, bidder: null, endsAt: now + TIMERS.auction };
-  log(s, 'buy', `${tileName(tile)} goes to auction.`);
-  setPhase(s, 'auction', now);
-}
-
-function closeAuction(s: GameState, now: number) {
-  const a = s.auction!;
-  s.auction = null;
-  if (a.bidder && s.players[a.bidder]!.cash >= a.bid && !s.players[a.bidder]!.bankrupt) {
-    s.players[a.bidder]!.cash -= a.bid;
-    s.tiles[a.tile]!.owner = a.bidder;
-    log(s, 'buy', `${nameOf(s, a.bidder)} wins ${tileName(a.tile)} for ₡${a.bid}.`);
-  } else {
-    log(s, 'buy', `No sale — ${tileName(a.tile)} stays free.`);
-  }
-  afterResolve(s, now);
-}
-
-function checkSide(s: GameState, owner: string, side: TradeSide) {
-  const p = s.players[owner]!;
-  const ints = [side.cash, side.passes, ...side.tiles];
-  if (ints.some((n) => !Number.isInteger(n) || n < 0)) fail('bad trade numbers');
-  if (side.cash > p.cash) fail(`${p.name} does not have ₡${side.cash}`);
-  if (side.passes > p.vaultPasses) fail(`${p.name} does not have that many Vault Passes`);
-  if (new Set(side.tiles).size !== side.tiles.length) fail('a tile is listed twice');
-  for (const i of side.tiles) {
-    const t = s.tiles[i];
-    const def = TILES[i];
-    if (!t || !def || t.owner !== owner) fail(`${p.name} does not own ${def?.name ?? 'that tile'}`);
-    if (def!.kind === 'property' && SET_TILES[def!.set].some((k) => s.tiles[k]!.level > 0)) {
-      fail(`sell the upgrades in ${def!.name}'s set before trading it`);
-    }
-  }
-}
-
-function moveSide(s: GameState, from: string, to: string, side: TradeSide) {
-  s.players[from]!.cash -= side.cash;
-  s.players[to]!.cash += side.cash;
-  s.players[from]!.vaultPasses -= side.passes;
-  s.players[to]!.vaultPasses += side.passes;
-  for (const i of side.tiles) s.tiles[i]!.owner = to;
-}
-
-// ---------------------------------------------------------------- public transitions
-
-/** A player acts. Throws EngineError if the action is not allowed right now. */
-export function act(state: GameState, userId: string, action: Action, now: number): GameState {
-  const s = clone(state);
-  if (s.phase === 'over') fail('the game is over');
-  const me = s.players[userId] ?? fail('you are not playing this game');
-  if (me.bankrupt) fail('you are bankrupt — spectate till the end');
-  const myTurn = s.turn === userId;
-  const turnOnly = (...phases: Phase[]) => {
-    if (!myTurn) fail("it's not your turn");
-    if (!phases.includes(s.phase)) fail('not now');
-  };
+  if (s.phase !== 'build') fail('you can only build between raids');
 
   switch (action.t) {
-    case 'roll':
-      turnOnly('pre');
-      requestRoll(s, me.inVault ? 'vault' : 'move');
-      return s;
-
-    case 'accept':
-      turnOnly('dice');
-      move(s, diceSum(s), now);
-      return s;
-
-    case 'reroll':
-      turnOnly('dice');
-      if (me.hero !== 'thunder' || me.powerLeft <= 0) fail('only Thunder Warden can reroll');
-      me.powerLeft -= 1;
-      if (s.again) {
-        s.doubles -= 1;
-        s.again = false;
-      }
-      log(s, 'power', `${me.name} calls down Thunder Recall — reroll!`);
-      requestRoll(s, 'reroll');
-      return s;
-
-    case 'stretch':
-      turnOnly('dice');
-      if (me.hero !== 'micro' || me.powerLeft <= 0) fail('only Micro Nova can shift size');
-      if (action.dir !== 1 && action.dir !== -1) fail('stretch one tile');
-      me.powerLeft -= 1;
-      log(s, 'power', `${me.name} stretches ${action.dir > 0 ? 'one tile further' : 'one tile short'}.`);
-      move(s, diceSum(s) + action.dir, now);
-      return s;
-
-    case 'aim':
-      turnOnly('dice');
-      if (me.hero !== 'arrow' || me.powerLeft <= 0) fail('only Arrow Ranger can take a trick shot');
-      if (!Number.isInteger(action.total) || action.total < 2 || action.total > 12) fail('aim for 2 to 12');
-      me.powerLeft -= 1;
-      log(s, 'power', `${me.name} lines up a Trick Shot — exactly ${action.total}!`);
-      move(s, action.total, now);
-      return s;
-
-    case 'buy': {
-      turnOnly('buy');
-      const def = TILES[me.pos]!;
-      if (!isOwnable(def)) fail('nothing to buy');
-      const price = (def as { price: number }).price;
-      if (me.cash < price) fail('not enough credits — decline to auction it');
-      me.cash -= price;
-      s.tiles[me.pos]!.owner = me.id;
-      log(s, 'buy', `${me.name} buys ${def.name} for ₡${price}.`);
-      afterResolve(s, now);
+    case 'place': {
+      if (action.kind === 'core') fail('you already have an Omega Core');
+      if (countOf(me.base, action.kind) >= limitOf(me.base, action.kind)) fail(`upgrade your Omega Core to build more ${BUILDINGS[action.kind].name}s`);
+      const err = placementError(me.base, action.kind, action.x, action.y);
+      if (err) fail(err);
+      const cost = buildCost(action.kind, 1, me.hero);
+      if (me.credits < cost) fail(`needs ₡${cost}`);
+      me.credits -= cost;
+      me.base.push({ id: me.nextId++, kind: action.kind, level: 1, x: action.x, y: action.y });
       return s;
     }
-
-    case 'decline':
-      turnOnly('buy');
-      startAuction(s, now);
-      return s;
-
-    case 'bid': {
-      if (s.phase !== 'auction' || !s.auction) fail('no auction running');
-      const a = s.auction!;
-      const min = a.bidder ? a.bid + 10 : 10;
-      if (!Number.isInteger(action.amount) || action.amount < min) fail(`bid at least ₡${min}`);
-      if (action.amount > me.cash) fail('you cannot cover that bid');
-      a.bid = action.amount;
-      a.bidder = me.id;
-      a.endsAt = Math.max(a.endsAt, now + TIMERS.auctionExtend);
-      s.deadline = a.endsAt;
-      log(s, 'buy', `${me.name} bids ₡${a.bid}.`);
+    case 'move': {
+      const b = me.base.find((x) => x.id === action.id) ?? fail('no such building');
+      const err = placementError(me.base, b.kind, action.x, action.y, b.id);
+      if (err) fail(err);
+      b.x = action.x;
+      b.y = action.y;
       return s;
     }
-
-    case 'build': {
-      const why = canBuild(s, me.id, action.tile);
-      if (why) fail(why);
-      const cost = buildCost(s, me.id, action.tile);
-      me.cash -= cost;
-      const t = s.tiles[action.tile]!;
-      t.level += 1;
-      log(s, 'buy', `${me.name} builds a level ${t.level} upgrade on ${tileName(action.tile)} (₡${cost}).`);
+    case 'upgrade': {
+      const b = me.base.find((x) => x.id === action.id) ?? fail('no such building');
+      if (b.level >= MAX_LEVEL) fail('already at max level');
+      if (b.kind !== 'core' && b.level + 1 > coreLevel(me.base)) fail('upgrade your Omega Core first');
+      const cost = buildCost(b.kind, b.level + 1, me.hero);
+      if (me.credits < cost) fail(`needs ₡${cost}`);
+      me.credits -= cost;
+      b.level += 1;
+      if (b.kind === 'core') log(s, 'build', `${me.name} raises their Omega Core to level ${b.level}.`);
       return s;
     }
-
     case 'sell': {
-      const t = s.tiles[action.tile];
-      const def = TILES[action.tile];
-      if (!t || !def || def.kind !== 'property' || t.owner !== me.id || t.level === 0) fail('nothing to sell there');
-      t!.level -= 1;
-      const back = Math.floor(buildCost(s, me.id, action.tile) / 2);
-      me.cash += back;
-      log(s, 'bank', `${me.name} sells an upgrade on ${def!.name} for ₡${back}.`);
+      const i = me.base.findIndex((x) => x.id === action.id);
+      if (i < 0) fail('no such building');
+      const b = me.base[i]!;
+      if (b.kind === 'core') fail('the Omega Core cannot be sold');
+      me.credits += Math.floor(spentOn(b, me.hero) * SELL_REFUND);
+      me.base.splice(i, 1);
+      if (b.kind === 'hangar' && armySpace(me.army) > capacity(me)) fail('empty the hangar first: untrain some troops');
       return s;
     }
-
-    case 'mortgage': {
-      const why = canMortgage(s, me.id, action.tile);
-      if (why) fail(why);
-      s.tiles[action.tile]!.mortgaged = true;
-      me.cash += mortgageValue(action.tile);
-      log(s, 'bank', `${me.name} mortgages ${tileName(action.tile)} for ₡${mortgageValue(action.tile)}.`);
+    case 'train': {
+      const def = UNITS[action.unit];
+      if (action.n < 1) fail('train at least one');
+      if (armySpace(me.army) + def.space * action.n > capacity(me)) fail('not enough hangar space');
+      const cost = def.cost * action.n;
+      if (me.credits < cost) fail(`needs ₡${cost}`);
+      me.credits -= cost;
+      me.army[action.unit] += action.n;
       return s;
     }
-
-    case 'unmortgage': {
-      const t = s.tiles[action.tile];
-      if (!t || t.owner !== me.id || !t.mortgaged) fail('nothing to unmortgage there');
-      const cost = unmortgageCost(action.tile);
-      if (me.cash < cost) fail(`you need ₡${cost}`);
-      me.cash -= cost;
-      t!.mortgaged = false;
-      log(s, 'bank', `${me.name} lifts the mortgage on ${tileName(action.tile)} (₡${cost}).`);
+    case 'untrain': {
+      const n = Math.min(action.n, me.army[action.unit]);
+      if (n < 1) fail('none to untrain');
+      me.army[action.unit] -= n;
+      me.credits += UNITS[action.unit].cost * n;
       return s;
     }
-
-    case 'bail': {
-      turnOnly('pre');
-      if (!me.inVault) fail('you are not in the Vault');
-      const cost = me.hero === 'rust' ? 0 : VAULT_BAIL;
-      if (me.cash < cost) fail(`bail is ₡${cost}`);
-      me.cash -= cost;
-      s.rift += cost;
-      me.inVault = false;
-      me.vaultTries = 0;
-      log(s, 'vault', cost ? `${me.name} pays ₡${cost} bail.` : `${me.name} punches through the Vault wall.`);
-      return s;
-    }
-
-    case 'pass':
-      turnOnly('pre');
-      if (!me.inVault) fail('you are not in the Vault');
-      if (me.vaultPasses <= 0) fail('no Vault Pass');
-      me.vaultPasses -= 1;
-      me.inVault = false;
-      me.vaultTries = 0;
-      log(s, 'vault', `${me.name} uses a Vault Pass.`);
-      return s;
-
-    case 'power': {
-      turnOnly('pre');
-      const hero = HEROES[me.hero];
-      if (hero.trigger !== 'pre' && hero.trigger !== 'pre-target') fail(`${hero.name}'s power is not used like that`);
-      if (me.powerLeft <= 0) fail('power already used');
-      if (hero.trigger === 'pre') {
-        if (me.hero === 'compass') me.shield = true;
-        if (me.hero === 'viper') me.veil = true;
-        log(s, 'power', `${me.name}: ${hero.power.split(' — ')[0]}!`);
-      } else {
-        const target = action.target ? s.players[action.target] : undefined;
-        if (!target || target.bankrupt || target.id === me.id) fail('pick another player');
-        if (target!.inVault || me.inVault) fail('nobody in the Vault can be moved');
-        if (me.hero === 'mystic') {
-          [me.pos, target!.pos] = [target!.pos, me.pos];
-          log(s, 'power', `${me.name} swaps places with ${target!.name}.`);
-        } else {
-          const fwd = (me.pos - target!.pos + BOARD_SIZE) % BOARD_SIZE;
-          const back = BOARD_SIZE - fwd;
-          const step = fwd <= back ? Math.min(3, fwd) : -Math.min(3, back);
-          target!.pos = (target!.pos + step + BOARD_SIZE) % BOARD_SIZE;
-          log(s, 'power', `${me.name} drags ${target!.name} to ${tileName(target!.pos)}.`);
-        }
-      }
-      me.powerLeft -= 1;
-      return s;
-    }
-
-    case 'jump': {
-      turnOnly('pre', 'post');
-      if (s.jumped) fail('one jump per turn');
-      if (me.inVault) fail('you are in the Vault');
-      const here = s.tiles[me.pos];
-      const there = s.tiles[action.tile];
-      if (TILES[me.pos]!.kind !== 'travel' || here?.owner !== me.id) fail('stand on a transit you own');
-      if (TILES[action.tile]?.kind !== 'travel' || there?.owner !== me.id || action.tile === me.pos) {
-        fail('jump to another transit you own');
-      }
-      if (me.cash < 50) fail('a jump costs ₡50');
-      me.cash -= 50;
-      s.rift += 50;
-      me.pos = action.tile;
-      s.jumped = true;
-      log(s, 'move', `${me.name} jumps to ${tileName(action.tile)}.`);
-      return s;
-    }
-
-    case 'pay':
-      turnOnly('debt');
-      if (me.cash < s.debt!.amount) fail(`you still need ₡${s.debt!.amount - me.cash}`);
-      settleDebt(s, now);
-      return s;
-
-    case 'bankrupt': {
-      turnOnly('debt');
-      const payee = s.debt!.payee;
-      bankrupt(s, me.id, payee.to === 'player' ? payee.id : null, now);
-      return s;
-    }
-
-    case 'end':
-      turnOnly('post');
-      nextTurn(s, now);
-      return s;
-
-    case 'assemble':
-      if (s.doomsday) fail('too late — Doomsday is here');
-      if (s.assembles >= ASSEMBLE_LIMIT) fail('the Vanguard cannot assemble again this game');
-      if (s.assembledThisRound.includes(me.id)) fail('you already assembled this round');
-      if (s.clock >= CLOCK_START) fail('the clock is already at its limit');
-      if (me.cash < ASSEMBLE_COST) fail(`assembling costs ₡${ASSEMBLE_COST}`);
-      me.cash -= ASSEMBLE_COST;
-      s.clock += 1;
-      s.assembles += 1;
-      s.assembledThisRound.push(me.id);
-      log(s, 'doom', `${me.name} assembles the Vanguard — the clock is pushed back to ${s.clock}.`);
-      return s;
-
-    case 'offer': {
-      const to = s.players[action.to];
-      if (!to || to.bankrupt || to.id === me.id) fail('pick another player');
-      if (s.offers.filter((o) => o.from === me.id).length >= MAX_OPEN_OFFERS) fail('too many open offers');
-      checkSide(s, me.id, action.give);
-      checkSide(s, to!.id, action.get);
-      const empty = (x: TradeSide) => x.cash === 0 && x.passes === 0 && x.tiles.length === 0;
-      if (empty(action.give) && empty(action.get)) fail('an empty trade');
-      s.offerSeq += 1;
-      s.offers.push({ id: s.offerSeq, from: me.id, to: to!.id, give: action.give, get: action.get });
-      log(s, 'trade', `${me.name} offers ${to!.name} a trade.`);
-      return s;
-    }
-
-    case 'acceptOffer': {
-      const o = s.offers.find((x) => x.id === action.id && x.to === me.id) ?? fail('offer not found');
-      checkSide(s, o.from, o.give);
-      checkSide(s, o.to, o.get);
-      moveSide(s, o.from, o.to, o.give);
-      moveSide(s, o.to, o.from, o.get);
-      s.offers = s.offers.filter((x) => x.id !== o.id);
-      // Offers that hand over the same tiles can no longer be honoured.
-      s.offers = s.offers.filter((x) => {
-        try {
-          checkSide(s, x.from, x.give);
-          checkSide(s, x.to, x.get);
-          return true;
-        } catch {
-          return false;
-        }
-      });
-      log(s, 'trade', `${nameOf(s, o.from)} and ${me.name} close a trade.`);
-      return s;
-    }
-
-    case 'declineOffer':
-    case 'cancelOffer': {
-      const o =
-        s.offers.find((x) => x.id === action.id && (action.t === 'declineOffer' ? x.to : x.from) === me.id) ??
-        fail('offer not found');
-      s.offers = s.offers.filter((x) => x.id !== o.id);
-      if (action.t === 'declineOffer') log(s, 'trade', `${me.name} turns down ${nameOf(s, o.from)}'s offer.`);
+    case 'ready': {
+      me.ready = action.ready;
+      if (s.order.every((id) => s.players[id]!.ready)) startBattle(s, now);
       return s;
     }
   }
+  return fail('unknown action');
 }
 
-/** The chain answered the latest roll request. */
-export function applyDice(state: GameState, word: bigint, now: number): GameState {
-  const s = clone(state);
-  if (s.phase !== 'rolling') fail('no roll pending');
-  const dice = diceFromWord(word);
-  s.dice = dice;
-  s.word = word.toString();
-  const p = cur(s);
-  const sum = dice[0] + dice[1];
-  const dbl = dice[0] === dice[1];
-  log(s, 'move', `${p.name} rolls ${dice[0]} + ${dice[1]}${dbl ? ' — doubles!' : ''}`);
-
-  if (s.rollFor === 'vault') {
-    s.again = false;
-    if (dbl) {
-      p.inVault = false;
-      p.vaultTries = 0;
-      log(s, 'vault', `${p.name} breaks out of the Vault.`);
-      move(s, sum, now);
-    } else if (p.vaultTries + 1 >= VAULT_MAX_TRIES) {
-      p.inVault = false;
-      p.vaultTries = 0;
-      log(s, 'vault', `${p.name} must pay ₡${VAULT_BAIL} bail to leave the Vault.`);
-      if (charge(s, VAULT_BAIL, { to: 'rift' }, 'Vault bail', 'vaultMove', now)) move(s, sum, now);
-    } else {
-      p.vaultTries += 1;
-      log(s, 'vault', `${p.name} stays in the Vault (${p.vaultTries}/${VAULT_MAX_TRIES}).`);
-      setPhase(s, 'post', now);
-    }
-    return s;
-  }
-
-  if (dbl) {
-    s.doubles += 1;
-    if (s.doubles >= 3) {
-      log(s, 'vault', `Three doubles — ${p.name} trips the alarm.`);
-      goToVault(s, now);
-      return s;
-    }
-    s.again = true;
-  } else {
-    s.again = false;
-  }
-
-  if (HEROES[p.hero].trigger === 'dice' && p.powerLeft > 0) {
-    setPhase(s, 'dice', now);
-    return s;
-  }
-  move(s, sum, now);
+/** The phase timer ran out: move on. */
+export function applyTimeout(prev: GameState, now: number): GameState {
+  if (prev.deadline === null || now < prev.deadline || prev.phase === 'over') return prev;
+  const s = clone(prev);
+  if (s.phase === 'build') startBattle(s, now);
+  else if (s.phase === 'battle') resolveRound(s, now);
+  else if (s.round >= s.rounds) finish(s);
+  else nextRound(s, now);
   return s;
 }
 
-/** The current phase's timer ran out: play the safe default for whoever is stalling. */
-export function applyTimeout(state: GameState, now: number): GameState {
-  if (state.deadline === null || now < state.deadline) return state;
-  const s = clone(state);
-  const p = cur(s);
-  switch (s.phase) {
-    case 'pre':
-      log(s, 'info', `${p.name} ran out of time — auto-roll.`);
-      requestRoll(s, p.inVault ? 'vault' : 'move');
-      break;
-    case 'dice':
-      move(s, diceSum(s), now);
-      break;
-    case 'buy':
-      startAuction(s, now);
-      break;
-    case 'auction':
-      closeAuction(s, now);
-      break;
-    case 'debt':
-      sellAll(s, p.id);
-      if (p.cash >= s.debt!.amount) settleDebt(s, now);
-      else {
-        const payee = s.debt!.payee;
-        bankrupt(s, p.id, payee.to === 'player' ? payee.id : null, now);
-      }
-      break;
-    case 'post':
-      nextTurn(s, now);
-      break;
-    default:
-      break;
-  }
-  return s;
-}
-
-/**
- * The chain could not deliver a roll (VRF timeout). Nobody should profit:
- * the game ends right here and the pot is split evenly between everyone left.
- */
-export function abortGame(state: GameState): GameState {
-  const s = clone(state);
-  const alive = aliveIds(s);
-  for (const id of alive) s.players[id]!.placement = 1;
-  s.winners = alive;
+/** Something outside the game broke it: end with no winner (the pot is shared). */
+export function abortGame(prev: GameState): GameState {
+  const s = clone(prev);
   s.phase = 'over';
   s.deadline = null;
-  s.auction = null;
-  s.debt = null;
-  s.offers = [];
-  log(s, 'info', 'The multiverse collapsed (no dice from the chain). The pot is split evenly.');
+  s.winners = [];
+  log(s, 'info', 'The game was stopped. The pot is shared.');
   return s;
 }
+
+/** For the UI: hero name. */
+export const heroName = (id: HeroId) => HEROES[id].name;

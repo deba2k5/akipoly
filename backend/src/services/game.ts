@@ -1,29 +1,28 @@
 /**
- * AKIPOLY: DOOMSDAY game service: runs the pure engine (domain/engine.ts)
- * against Postgres.
+ * AKIPOLY: DOOMSDAY — Siege game service: runs the pure engine
+ * (domain/engine.ts) against Postgres.
  *
- * - The board is one jsonb document per game (games.state), changed only
- *   under a row lock, so actions, timeouts and dice never race each other.
- * - Each dice roll is one `rounds` row drawn by the on-chain VRF, exactly like
- *   the old balls: drawing → rolling (word known, dice tumble on screen) →
- *   settled (the scheduler hands the word to the engine).
- *   Nobody, the server included, knows a roll before the chain answers.
+ * - The whole match is one jsonb document per game (games.state), changed only
+ *   under a row lock, so actions and phase timeouts never race each other.
  * - games.deadline_at mirrors the engine's phase timer; the scheduler applies
- *   the timeout default when it passes.
+ *   the timeout (build → battle → results → next round) when it passes.
+ * - Raids are scored by the deterministic battle simulation when the battle
+ *   timer runs out.
  * - When the engine says `over`, the USDC pot is paid out (rules.settlePot).
+ *
+ * Rounds rows and VRF draws belonged to the dice game; old ones are still
+ * closed by advanceRound.
  */
 import type pg from 'pg';
 import { env } from '../config/env.js';
 import { withTx } from '../db/pool.js';
 import {
-  abortGame,
   act,
-  aliveIds,
-  applyDice,
   applyTimeout,
   EngineError,
-  netWorth,
   newGame,
+  playerIds,
+  scoreOf,
   type Action,
   type GameState,
 } from '../domain/engine.js';
@@ -32,8 +31,7 @@ import { badRequest, conflict, notFound } from '../errors.js';
 import { lobbyChanged } from '../events.js';
 import { log } from '../log.js';
 import { enqueuePayouts } from './payouts.js';
-import { enqueueVrfDraw } from './vrf.js';
-import { HERO_IDS, type HeroId } from '../shared/board.js';
+import { HERO_IDS, type HeroId } from '../shared/siege.js';
 
 const ms = (n: number) => `${n} milliseconds`;
 
@@ -57,6 +55,9 @@ interface GameRow {
   status: 'live' | 'finished';
   state: GameState | null;
 }
+
+/** Games started before the siege rewrite carry another engine's state. */
+const isSiege = (st: GameState | null): st is GameState => !!st && (st as { kind?: string }).kind === 'siege';
 
 async function lockGame(c: pg.PoolClient, gameId: string, skipLocked = false): Promise<GameRow | undefined> {
   return (
@@ -111,25 +112,14 @@ export async function startGame(c: pg.PoolClient, lobbyId: string, buyIn: bigint
 }
 
 /**
- * Persist an engine transition: the new state, its timer, a VRF draw if the
- * engine asked for dice, and the payout if the game just ended.
- * Returns true when the game finished.
+ * Persist an engine transition: the new state and its timer, and the payout if
+ * the game just ended. Returns true when the game finished.
  */
 async function save(c: pg.PoolClient, game: GameRow, before: GameState, after: GameState, feeBps = env.HOUSE_FEE_BPS) {
   await c.query(
     `update public.games set state = $2, deadline_at = to_timestamp($3::float8 / 1000) where id = $1`,
     [game.id, JSON.stringify(after), after.deadline],
   );
-  if (after.rollSeq > before.rollSeq) {
-    const roundId = (
-      await c.query<{ id: string }>(
-        `insert into public.rounds (game_id, round_number, phase, phase_ends_at)
-         values ($1, $2, 'drawing', now() + $3::interval) returning id`,
-        [game.id, after.rollSeq, ms(env.VRF_DRAW_TIMEOUT_MS)],
-      )
-    ).rows[0]!.id;
-    await enqueueVrfDraw(c, roundId, game.id, after.rollSeq);
-  }
   if (after.phase === 'over' && before.phase !== 'over') {
     await finishGame(c, game, after, feeBps);
     return true;
@@ -139,7 +129,7 @@ async function save(c: pg.PoolClient, game: GameRow, before: GameState, after: G
 
 async function finishGame(c: pg.PoolClient, game: GameRow, s: GameState, feeBps: number) {
   const winners = s.winners ?? [];
-  const { fee, payouts } = settlePot(game.pot, feeBps, winners, aliveIds(s));
+  const { fee, payouts } = settlePot(game.pot, feeBps, winners, playerIds(s));
   await enqueuePayouts(
     c,
     payouts.map((p) => ({
@@ -160,8 +150,8 @@ async function finishGame(c: pg.PoolClient, game: GameRow, s: GameState, feeBps:
       game.id,
       ids,
       ids.map((id) => s.players[id]!.placement),
-      ids.map((id) => s.players[id]!.outRound),
-      ids.map((id) => netWorth(s, id)),
+      ids.map(() => null),
+      ids.map((id) => scoreOf(s, id)),
     ],
   );
   await c.query(
@@ -178,7 +168,7 @@ export async function playAction(userId: string, gameId: string, action: Action)
   const lobbyId = await withTx(async (c) => {
     const game = await lockGame(c, gameId);
     if (!game) throw notFound('game not found');
-    if (game.status !== 'live' || !game.state) throw conflict('this game is over');
+    if (game.status !== 'live' || !isSiege(game.state)) throw conflict('this game is over');
     let next: GameState;
     try {
       next = act(game.state, userId, action as Action, Date.now());
@@ -195,7 +185,7 @@ export async function playAction(userId: string, gameId: string, action: Action)
 /** Scheduler: a game's phase timer ran out. Returns the lobby id if something changed. */
 export async function timeoutGame(c: pg.PoolClient, gameId: string): Promise<{ lobbyId: string; finished: boolean } | null> {
   const game = await lockGame(c, gameId, true);
-  if (!game || game.status !== 'live' || !game.state || game.state.deadline === null) return null;
+  if (!game || game.status !== 'live' || !isSiege(game.state) || game.state.deadline === null) return null;
   // The database decided it is due; never let a little clock skew stall the table.
   const next = applyTimeout(game.state, Math.max(Date.now(), game.state.deadline));
   if (next === game.state) {
@@ -207,41 +197,34 @@ export async function timeoutGame(c: pg.PoolClient, gameId: string): Promise<{ l
 }
 
 /**
- * Advance a due dice round by one phase. Round row must be locked.
- *   rolling (dice shown long enough) → settled, word handed to the engine
- *   drawing past its deadline (the VRF never answered) → the game is aborted,
- *     pot split evenly without a fee: nobody may gain from a missing roll.
+ * Close a due `rounds` row. Siege games don't draw rounds; these are leftovers
+ * of the dice game, or a draw whose game is gone. Round row must be locked.
+ * A dice game that was still waiting on the chain is aborted (pot shared).
  */
 export async function advanceRound(c: pg.PoolClient, round: RoundRow): Promise<{ finished: boolean }> {
-  const game = await lockGame(c, round.game_id);
-  if (!game || game.status !== 'live' || !game.state) {
-    // A pre-board (high/low) round or an already finished game: just close it.
-    await c.query(`update public.rounds set phase = 'settled', outcome = coalesce(outcome, 'void') where id = $1`, [
-      round.id,
-    ]);
-    return { finished: false };
-  }
-
-  if (round.phase === 'rolling' && round.vrf_random_word) {
-    await c.query(`update public.rounds set phase = 'settled', outcome = 'roll' where id = $1`, [round.id]);
-    if (game.state.phase !== 'rolling' || game.state.rollSeq !== round.round_number) {
-      log.warn({ gameId: game.id, roll: round.round_number }, 'stale roll ignored');
-      return { finished: false };
-    }
-    const next = applyDice(game.state, BigInt(round.vrf_random_word), Date.now());
-    return { finished: await save(c, game, game.state, next) };
-  }
-
-  // drawing (or anything else) past its deadline: the chain did not deliver.
   await c.query(
     `update public.vrf_jobs
-        set status = case when status = 'pending' then 'held' else status end,
-            last_error = coalesce(last_error, 'game aborted: no VRF answer before the deadline'),
+        set status = case when status in ('pending', 'requested') then 'held' else status end,
+            last_error = coalesce(last_error, 'round closed: the game moved on'),
             updated_at = now()
       where round_id = $1`,
     [round.id],
   );
-  await c.query(`update public.rounds set phase = 'settled', outcome = 'void' where id = $1`, [round.id]);
-  log.error({ gameId: game.id, roll: round.round_number }, 'VRF did not answer in time, game aborted');
-  return { finished: await save(c, game, game.state, abortGame(game.state), 0) };
+  await c.query(`update public.rounds set phase = 'settled', outcome = coalesce(outcome, 'void') where id = $1`, [round.id]);
+  const game = await lockGame(c, round.game_id);
+  if (!game || game.status !== 'live' || !game.state || isSiege(game.state)) return { finished: false };
+  // A dice-era game still waiting on the chain: stop it and share the pot, no fee.
+  const order = (game.state as unknown as { order: string[] }).order ?? [];
+  const { payouts } = settlePot(game.pot, 0, [], order);
+  await enqueuePayouts(
+    c,
+    payouts.map((p) => ({ key: `pot:${game.id}:${p.userId}`, userId: p.userId, amount: p.amount, reason: p.reason, gameId: game.id })),
+  );
+  await c.query(
+    `update public.games set status = 'finished', fee = 0, winner_user_id = null, ended_at = now(), deadline_at = null where id = $1`,
+    [game.id],
+  );
+  await c.query(`update public.lobbies set status = 'finished', updated_at = now() where id = $1`, [game.lobby_id]);
+  log.warn({ gameId: game.id }, 'legacy dice game aborted, pot shared');
+  return { finished: true };
 }

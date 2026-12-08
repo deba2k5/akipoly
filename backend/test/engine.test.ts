@@ -2,28 +2,20 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   act,
-  applyDice,
   applyTimeout,
-  netWorth,
-  newGame,
-  rentFor,
+  armySpace,
+  capacity,
+  DREAD,
+  dreadBase,
   EngineError,
+  newGame,
+  pairings,
   type GameState,
 } from '../src/domain/engine.ts';
-import { CLOCK_START, GAME_ROUNDS, START_CASH, TIMERS, VAULT_TILE, diceFromWord, pickFromWord, WORD_BITS } from '../src/shared/board.ts';
+import { compareRaids, createSim, resolveBattle, runTo, type Building } from '../src/domain/battle.ts';
+import { BATTLE_TICKS, GAME_ROUNDS, START_CREDITS, TICK_MS, TIMERS, WIN_BONUS } from '../src/shared/siege.ts';
 
 const T0 = 1_000_000;
-
-/** A VRF word giving these dice (and, optionally, this card index). */
-function word(d1: number, d2: number, card = 0): bigint {
-  const high = BigInt(card) << BigInt(WORD_BITS.card);
-  for (let low = 0n; low < 1000n; low++) {
-    const w = high + low;
-    const [a, b] = diceFromWord(w);
-    if (a === d1 && b === d2 && pickFromWord(w, WORD_BITS.card, 10) === card) return w;
-  }
-  throw new Error('no word');
-}
 
 const game = (n = 2) =>
   newGame(
@@ -31,247 +23,211 @@ const game = (n = 2) =>
       { id: 'a', name: 'Ana', hero: 'sun' },
       { id: 'b', name: 'Ben', hero: 'rust' },
       { id: 'c', name: 'Cy', hero: 'thunder' },
+      { id: 'd', name: 'Dee', hero: 'arrow' },
     ].slice(0, n) as never,
     T0,
   );
 
-/** Roll for the turn player and feed the dice back. */
-function roll(s: GameState, d1: number, d2: number, card = 0): GameState {
-  s = act(s, s.turn, { t: 'roll' }, T0);
-  assert.equal(s.phase, 'rolling');
-  return applyDice(s, word(d1, d2, card), T0);
+/** Everyone presses ready: the battle starts at `now`. */
+function toBattle(s: GameState, now = T0): GameState {
+  for (const id of s.order) s = act(s, id, { t: 'ready', ready: true }, now);
+  return s;
 }
 
-test('new game: everyone starts at Vanguard Tower with ₡1500', () => {
-  const s = game(3);
-  assert.equal(s.phase, 'pre');
-  assert.equal(s.turn, 'a');
-  assert.equal(s.clock, CLOCK_START);
-  for (const id of s.order) assert.equal(s.players[id]!.cash, START_CASH);
-});
+/** Let every timer run out until the phase changes. */
+const timeout = (s: GameState) => applyTimeout(s, s.deadline!);
 
-test('roll, land on a free district, buy it, end the turn', () => {
-  let s = roll(game(), 3, 4); // tile 7 Skullport Bazaar (₡120)
-  assert.equal(s.players.a!.pos, 7);
-  assert.equal(s.phase, 'buy');
-  s = act(s, 'a', { t: 'buy' }, T0);
-  assert.equal(s.tiles[7]!.owner, 'a');
-  assert.equal(s.players.a!.cash, START_CASH - 120);
-  assert.equal(s.phase, 'post');
-  s = act(s, 'a', { t: 'end' }, T0);
-  assert.equal(s.turn, 'b');
-  assert.equal(s.rollSeq, 1);
-});
-
-test('only the turn player may roll', () => {
-  assert.throws(() => act(game(), 'b', { t: 'roll' }, T0), EngineError);
-});
-
-test('doubles roll again; a tax goes into the Rift', () => {
-  const s = roll(game(), 2, 2); // tile 4 Accords Fine
-  assert.equal(s.players.a!.cash, START_CASH - 100);
-  assert.equal(s.rift, 100);
-  assert.equal(s.phase, 'pre'); // doubles: roll again
-});
-
-test('three doubles send you to the Vault', () => {
-  let s = roll(game(), 3, 3); // 6 Skullport Docks
-  s = act(s, 'a', { t: 'decline' }, T0);
-  s = applyTimeout(s, T0 + TIMERS.auction); // nobody bid
-  assert.equal(s.phase, 'pre');
-  s = roll(s, 1, 1); // 8 Vault (visiting)
-  s = roll(s, 2, 2);
-  assert.equal(s.players.a!.inVault, true);
-  assert.equal(s.players.a!.pos, VAULT_TILE);
-  assert.equal(s.phase, 'post');
-});
-
-test('rent is paid to the owner and doubles with the full set', () => {
-  let s = game();
-  s.tiles[1]!.owner = 'b';
-  assert.equal(rentFor(s, 1, 0), 4);
-  s.tiles[3]!.owner = 'b';
-  assert.equal(rentFor(s, 1, 0), 8);
-  s = roll(s, 1, 2); // tile 3 Rooftop Row, base 6 ×2
-  assert.equal(s.players.a!.cash, START_CASH - 12);
-  assert.equal(s.players.b!.cash, START_CASH + 12);
-});
-
-test('Sun Regent builds on Kovara at a discount', () => {
-  let s = game();
-  s.tiles[17]!.owner = 'a';
-  s.tiles[19]!.owner = 'a';
-  s = act(s, 'a', { t: 'build', tile: 17 }, T0);
-  assert.equal(s.tiles[17]!.level, 1);
-  assert.equal(s.players.a!.cash, START_CASH - Math.round(150 * 0.75));
-});
-
-test('declined tiles are auctioned to the highest bidder', () => {
-  let s = roll(game(), 3, 4);
-  s = act(s, 'a', { t: 'decline' }, T0);
-  assert.equal(s.phase, 'auction');
-  s = act(s, 'b', { t: 'bid', amount: 50 }, T0);
-  assert.throws(() => act(s, 'a', { t: 'bid', amount: 55 }, T0), /at least ₡60/);
-  s = act(s, 'a', { t: 'bid', amount: 60 }, T0);
-  s = act(s, 'b', { t: 'bid', amount: 90 }, T0 + 1000);
-  s = applyTimeout(s, s.deadline!);
-  assert.equal(s.tiles[7]!.owner, 'b');
-  assert.equal(s.players.b!.cash, START_CASH - 90);
-  assert.equal(s.phase, 'post');
-});
-
-test('a debt that times out is covered by auto-mortgaging', () => {
-  let s = game();
-  s.players.a!.cash = 10;
-  s.tiles[1]!.owner = 'a';
-  s.tiles[6]!.owner = 'b';
-  s.tiles[7]!.owner = 'b';
-  s = roll(s, 3, 4); // Skullport Bazaar: base 8 ×2 (full set) = 16 > 10
-  assert.equal(s.phase, 'debt');
-  s = applyTimeout(s, s.deadline!);
-  assert.equal(s.tiles[1]!.mortgaged, true); // +30
-  assert.equal(s.players.a!.cash, 10 + 30 - 16);
-  assert.equal(s.players.b!.cash, START_CASH + 16);
-  assert.equal(s.phase, 'post');
-});
-
-test('declaring bankruptcy hands everything to the creditor', () => {
-  let s = game();
-  s.players.a!.cash = 10;
-  s.tiles[1]!.owner = 'a';
-  s.tiles[6]!.owner = 'b';
-  s.tiles[7]!.owner = 'b';
-  s.tiles[7]!.level = 2; // rent 100
-  s = roll(s, 3, 4);
-  assert.equal(s.phase, 'debt');
-  assert.throws(() => act(s, 'a', { t: 'pay' }, T0), /still need/);
-  s = act(s, 'a', { t: 'bankrupt' }, T0);
-  assert.equal(s.players.a!.bankrupt, true);
-  assert.equal(s.tiles[1]!.owner, 'b');
-  assert.equal(s.phase, 'over');
-  assert.deepEqual(s.winners, ['b']);
-});
-
-test('Rust Titan smashes out of the Vault for free', () => {
-  let s = game();
-  s = act(s, 'a', { t: 'roll' }, T0);
-  s = applyDice(s, word(1, 2), T0);
-  s = act(s, 'a', { t: 'decline' }, T0);
-  s = applyTimeout(s, s.deadline!);
-  s = act(s, 'a', { t: 'end' }, T0);
-  s.players.b!.inVault = true;
-  s.players.b!.pos = VAULT_TILE;
-  s = act(s, 'b', { t: 'bail' }, T0);
-  assert.equal(s.players.b!.inVault, false);
-  assert.equal(s.players.b!.cash, START_CASH);
-});
-
-test('Thunder Warden may reroll once', () => {
-  let s = game(3);
-  s.turn = 'c';
-  s = roll(s, 1, 2);
-  assert.equal(s.phase, 'dice');
-  s = act(s, 'c', { t: 'reroll' }, T0);
-  assert.equal(s.phase, 'rolling');
-  assert.equal(s.rollSeq, 2);
-  s = applyDice(s, word(2, 3), T0);
-  assert.equal(s.players.c!.pos, 5);
-  assert.equal(s.phase, 'buy');
-});
-
-test('trades swap tiles and credits', () => {
-  let s = game();
-  s.tiles[1]!.owner = 'a';
-  s = act(s, 'a', { t: 'offer', to: 'b', give: { cash: 0, tiles: [1], passes: 0 }, get: { cash: 100, tiles: [], passes: 0 } }, T0);
-  const id = s.offers[0]!.id;
-  assert.throws(() => act(s, 'a', { t: 'acceptOffer', id }, T0), /not found/);
-  s = act(s, 'b', { t: 'acceptOffer', id }, T0);
-  assert.equal(s.tiles[1]!.owner, 'b');
-  assert.equal(s.players.a!.cash, START_CASH + 100);
-  assert.equal(s.offers.length, 0);
-});
-
-test('assemble is off: games have a fixed number of rounds', () => {
+test('a new siege: starter base, credits, a build phase on a timer', () => {
   const s = game();
-  s.clock = 2;
-  assert.throws(() => act(s, 'b', { t: 'assemble' }, T0), /cannot assemble/);
+  assert.equal(s.kind, 'siege');
+  assert.equal(s.phase, 'build');
+  assert.equal(s.round, 1);
+  assert.equal(s.deadline, T0 + TIMERS.firstBuild);
+  const a = s.players.a!;
+  assert.equal(a.credits, START_CREDITS);
+  assert.deepEqual(a.base.map((b) => b.kind).sort(), ['cannon', 'core', 'hangar', 'mine']);
+  assert.throws(() => newGame([{ id: 'a', name: 'A', hero: 'sun' }], T0), EngineError);
 });
 
-test(`a game lasts exactly ${GAME_ROUNDS} rounds, the last one being Doomsday, even if a card pushes the clock back`, () => {
+test('building: placement rules, limits, upgrades gated by the core, selling', () => {
   let s = game();
-  const endTurn = (st: GameState) => {
-    st = act(st, st.turn, { t: 'roll' }, T0);
-    st = applyDice(st, word(1, 4), T0); // +5 each time, no doubles
-    if (st.phase === 'buy') st = act(st, st.turn, { t: 'decline' }, T0);
-    if (st.phase === 'auction') st = applyTimeout(st, st.deadline!);
-    if (st.phase === 'debt') st = act(st, st.turn, { t: 'bankrupt' }, T0);
-    return st.phase === 'over' ? st : act(st, st.turn, { t: 'end' }, T0);
+  // Sun Regent: 20% off.
+  s = act(s, 'a', { t: 'place', kind: 'cannon', x: 2, y: 2 }, T0);
+  assert.equal(s.players.a!.credits, START_CREDITS - 176);
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 2, y: 2 }, T0), /taken/);
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 0, y: 5 }, T0), /inside the base/);
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 7, y: 8 }, T0), /taken/); // the 2×2 core
+  // Core level 1 allows 2 cannons: the starter one plus this one.
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'cannon', x: 3, y: 2 }, T0), /Omega Core/);
+  const cannon = s.players.a!.base.find((b) => b.kind === 'cannon')!;
+  assert.throws(() => act(s, 'a', { t: 'upgrade', id: cannon.id }, T0), /Omega Core first/);
+  const core = s.players.a!.base.find((b) => b.kind === 'core')!;
+  s = act(s, 'a', { t: 'upgrade', id: core.id }, T0);
+  s = act(s, 'a', { t: 'upgrade', id: cannon.id }, T0);
+  assert.equal(s.players.a!.base.find((b) => b.id === cannon.id)!.level, 2);
+  assert.throws(() => act(s, 'a', { t: 'sell', id: core.id }, T0), /cannot be sold/);
+  const before = s.players.a!.credits;
+  s = act(s, 'a', { t: 'sell', id: cannon.id }, T0);
+  assert.equal(s.players.a!.credits, before + Math.floor((176 + 304) * 0.5));
+  // Moving is free and checks the spot.
+  s = act(s, 'a', { t: 'move', id: core.id, x: 2, y: 12 }, T0);
+  assert.deepEqual([s.players.a!.base.find((b) => b.id === core.id)!.x, s.players.a!.base.find((b) => b.id === core.id)!.y], [2, 12]);
+  assert.throws(() => act(s, 'a', { t: 'move', id: core.id, x: 13, y: 13 }, T0), /inside the base/);
+});
+
+test('training fills hangar space; untraining refunds', () => {
+  let s = game();
+  const a = s.players.a!;
+  assert.equal(capacity(a), 10);
+  s = act(s, 'a', { t: 'train', unit: 'titan', n: 2 }, T0);
+  assert.equal(armySpace(s.players.a!.army), 10);
+  assert.throws(() => act(s, 'a', { t: 'train', unit: 'trooper', n: 1 }, T0), /hangar space/);
+  s = act(s, 'a', { t: 'untrain', unit: 'titan', n: 1 }, T0);
+  assert.equal(s.players.a!.credits, START_CREDITS - 120);
+  assert.equal(capacity({ base: s.players.a!.base, hero: 'micro' }), 15);
+});
+
+test('all ready → battle; two players raid each other at the same time', () => {
+  let s = game();
+  s = act(s, 'a', { t: 'ready', ready: true }, T0);
+  assert.equal(s.phase, 'build');
+  s = act(s, 'b', { t: 'ready', ready: true }, T0 + 5);
+  assert.equal(s.phase, 'battle');
+  assert.equal(s.phaseStartedAt, T0 + 5);
+  assert.deepEqual(
+    s.raids.map((r) => [r.attacker, r.defender]),
+    [
+      ['a', 'b'],
+      ['b', 'a'],
+    ],
+  );
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 2, y: 2 }, T0 + 6), /between raids/);
+});
+
+test('round-robin pairings; the odd player out raids Baron Dread', () => {
+  const four = ['a', 'b', 'c', 'd'];
+  const met = new Set<string>();
+  for (let r = 1; r <= 3; r++) {
+    const pairs = pairings(four, r);
+    assert.equal(pairs.length, 2);
+    for (const [x, y] of pairs) met.add([x, y].sort().join());
+  }
+  assert.equal(met.size, 6); // everyone meets everyone once in three rounds
+  const three = pairings(['a', 'b', 'c'], 1);
+  assert.ok(three.some(([, y]) => y === DREAD));
+  let s = toBattle(game(3));
+  assert.equal(s.raids.length, 3);
+  assert.equal(s.raids.find((r) => r.defender === DREAD)!.base.length, dreadBase(1).length);
+});
+
+test('drops: outer ring only, from the army, hero once, stamped with the raid clock', () => {
+  let s = game();
+  s = act(s, 'a', { t: 'train', unit: 'trooper', n: 4 }, T0);
+  s = toBattle(s, T0 + 1000);
+  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 5, y: 5, n: 1 }, T0 + 1000), /outer ring/);
+  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'ranger', x: 0, y: 0, n: 1 }, T0 + 1000), /left/);
+  s = act(s, 'a', { t: 'drop', unit: 'trooper', x: 0, y: 3, n: 3 }, T0 + 1000 + 25 * TICK_MS);
+  const raid = s.raids.find((r) => r.attacker === 'a')!;
+  assert.equal(raid.army.trooper, 1);
+  assert.deepEqual(raid.drops[0], { tick: 26, unit: 'trooper', x: 0, y: 3, n: 3 });
+  s = act(s, 'a', { t: 'drop', unit: 'hero', x: 15, y: 15, n: 1 }, T0 + 1000);
+  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'hero', x: 15, y: 14, n: 1 }, T0 + 1000), /already/);
+  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 0, y: 3, n: 1 }, T0 + 1000 + BATTLE_TICKS * TICK_MS), /over/);
+});
+
+const plainBase = (): Building[] => [
+  { id: 1, kind: 'core', level: 1, x: 7, y: 7 },
+  { id: 2, kind: 'mine', level: 1, x: 4, y: 4 },
+  { id: 3, kind: 'cannon', level: 1, x: 10, y: 7 },
+  { id: 4, kind: 'hangar', level: 1, x: 4, y: 10 },
+];
+
+test('battle sim: deterministic, troops destroy buildings, defenses kill troops', () => {
+  const setup = {
+    base: plainBase(),
+    defenderHero: null,
+    attackerHero: 'sun' as const,
+    drops: [
+      { tick: 1, unit: 'trooper' as const, x: 1, y: 7, n: 5 },
+      { tick: 1, unit: 'hero' as const, x: 1, y: 8, n: 1 },
+      { tick: 5, unit: 'ranger' as const, x: 1, y: 9, n: 5 },
+    ],
   };
-  const rounds = new Set<number>();
-  for (let k = 0; k < 40 && s.phase !== 'over'; k++) {
-    rounds.add(s.round);
-    if (s.round === 3) s.clock = CLOCK_START; // as if "Clock +1" cards fired
-    if (s.round === GAME_ROUNDS) assert.equal(s.doomsday, true);
-    s = endTurn(s);
+  const r1 = resolveBattle(setup);
+  const r2 = resolveBattle(structuredClone(setup));
+  assert.deepEqual(r1, r2);
+  assert.ok(r1.destruction > 0, `some destruction (${r1.destruction}%)`);
+  // Nothing dropped: nothing destroyed.
+  assert.deepEqual(resolveBattle({ ...setup, drops: [] }), { destruction: 0, doneTick: 0, coreDown: false });
+  // Defenses fire back.
+  const sim = runTo(createSim({ ...setup, drops: [{ tick: 1, unit: 'ranger', x: 15, y: 7, n: 1 }] }));
+  assert.ok(sim.units.every((u) => !u.alive), 'a lone ranger dies');
+});
+
+test('Barriers block the way; Ram Drones open them', () => {
+  const walls: Building[] = [];
+  let id = 10;
+  for (let x = 6; x <= 9; x++) for (const y of [6, 9]) walls.push({ id: id++, kind: 'wall', level: 3, x, y });
+  for (const y of [7, 8]) for (const x of [6, 9]) walls.push({ id: id++, kind: 'wall', level: 3, x, y });
+  const base: Building[] = [{ id: 1, kind: 'core', level: 1, x: 7, y: 7 }, ...walls];
+  const troopers = [{ tick: 1, unit: 'trooper' as const, x: 1, y: 7, n: 5 }];
+  const slow = resolveBattle({ base, defenderHero: null, attackerHero: 'sun', drops: troopers });
+  const rammed = resolveBattle({
+    base,
+    defenderHero: null,
+    attackerHero: 'sun',
+    drops: [{ tick: 1, unit: 'ram', x: 1, y: 7, n: 2 }, ...troopers],
+  });
+  assert.equal(rammed.destruction, 100);
+  assert.ok(slow.destruction < 100 || rammed.doneTick < slow.doneTick, 'rams make it faster');
+});
+
+test('duel winner: deeper raid wins; at equal destruction the faster one wins', () => {
+  assert.equal(compareRaids({ destruction: 80, doneTick: 400, coreDown: true }, { destruction: 60, doneTick: 100, coreDown: false }), 1);
+  assert.equal(compareRaids({ destruction: 100, doneTick: 300, coreDown: true }, { destruction: 100, doneTick: 250, coreDown: true }), -1);
+  assert.equal(compareRaids({ destruction: 0, doneTick: 0, coreDown: false }, { destruction: 0, doneTick: 0, coreDown: false }), 0);
+});
+
+test('a raid resolves into a crown, a bonus and loot', () => {
+  let s = game();
+  s = act(s, 'a', { t: 'train', unit: 'trooper', n: 10 }, T0);
+  s = toBattle(s, T0);
+  for (const y of [3, 6, 9, 12]) {
+    s = act(s, 'a', { t: 'drop', unit: 'trooper', x: 0, y, n: 2 }, T0 + 100);
+  }
+  s = act(s, 'a', { t: 'drop', unit: 'hero', x: 0, y: 8, n: 1 }, T0 + 100);
+  s = timeout(s); // battle → results
+  assert.equal(s.phase, 'results');
+  const ra = s.raids.find((r) => r.attacker === 'a')!;
+  assert.ok(ra.result!.destruction > 0);
+  assert.equal(s.duels[0]!.winner, 'a');
+  assert.equal(s.players.a!.crowns, 1);
+  assert.equal(s.players.a!.army.trooper, 2, 'undropped troops go home');
+  assert.equal(s.players.a!.credits, START_CREDITS - 200 + WIN_BONUS + ra.loot);
+  assert.equal(s.players.b!.credits, START_CREDITS - ra.loot);
+});
+
+test(`a match lasts ${GAME_ROUNDS} rounds; most crowns wins the pot`, () => {
+  let s = game();
+  let rounds = 0;
+  for (let guard = 0; guard < 100 && s.phase !== 'over'; guard++) {
+    if (s.phase === 'build') {
+      rounds += 1;
+      if (s.players.a!.credits >= 200 && s.players.a!.army.trooper === 0) s = act(s, 'a', { t: 'train', unit: 'trooper', n: 10 }, s.phaseStartedAt);
+      s = toBattle(s, s.phaseStartedAt + 10);
+      continue;
+    }
+    if (s.phase === 'battle') {
+      const raid = s.raids.find((r) => r.attacker === 'a')!;
+      if (raid.army.trooper > 0) s = act(s, 'a', { t: 'drop', unit: 'trooper', x: 0, y: 7, n: 5 }, s.phaseStartedAt);
+      s = act(s, 'a', { t: 'drop', unit: 'hero', x: 0, y: 8, n: 1 }, s.phaseStartedAt);
+    }
+    s = timeout(s);
   }
   assert.equal(s.phase, 'over');
-  assert.equal(Math.max(...rounds), GAME_ROUNDS);
-});
-
-test('the clock ticks each round, Doomsday triples rent, and the game ends after the final round', () => {
-  let s = game();
-  s.clock = 1;
-  s.tiles[1]!.owner = 'b';
-  const endTurn = (st: GameState) => {
-    st = act(st, st.turn, { t: 'roll' }, T0);
-    st = applyDice(st, word(1, 4), T0); // +5 each time, no doubles
-    if (st.phase === 'buy') st = act(st, st.turn, { t: 'decline' }, T0);
-    if (st.phase === 'auction') st = applyTimeout(st, st.deadline!);
-    return act(st, st.turn, { t: 'end' }, T0);
-  };
-  s = endTurn(s); // a
-  s = endTurn(s); // b → round 2, clock 0 → Doomsday, final round 2
-  assert.equal(s.doomsday, true);
-  assert.equal(s.finalRound, 2);
-  assert.equal(rentFor(s, 1, 0), 4 * 3);
-  s = endTurn(s);
-  s = endTurn(s); // round 3 > final → over
-  assert.equal(s.phase, 'over');
-  const wa = netWorth(s, 'a');
-  const wb = netWorth(s, 'b');
-  assert.deepEqual(s.winners, wa === wb ? ['a', 'b'] : [wa > wb ? 'a' : 'b']);
-});
-
-test('timeouts keep the game moving', () => {
-  let s = game();
-  s = applyTimeout(s, T0 + TIMERS.pre);
-  assert.equal(s.phase, 'rolling');
-  s = applyDice(s, word(1, 4), T0); // 5 Skyjet
-  assert.equal(s.phase, 'buy');
-  s = applyTimeout(s, s.deadline!);
-  assert.equal(s.phase, 'auction');
-  s = applyTimeout(s, s.deadline!);
-  assert.equal(s.phase, 'post');
-  s = applyTimeout(s, s.deadline!);
-  assert.equal(s.turn, 'b');
-});
-
-test('Forge Sentinel earns ₡50 extra passing Vanguard Tower', () => {
-  let s = game();
-  s.players.a!.hero = 'forge';
-  s.players.a!.pos = 30;
-  s = roll(s, 1, 3); // 30 → 2 (card tile): passes START
-  assert.ok(s.log.some((l) => l.text.includes('+₡250')));
-});
-
-test('Arrow Ranger picks the exact distance once', () => {
-  let s = game();
-  s.players.a!.hero = 'arrow';
-  s.players.a!.powerLeft = 1;
-  s = roll(s, 1, 2);
-  assert.equal(s.phase, 'dice');
-  assert.throws(() => act(s, 'a', { t: 'aim', total: 13 }, T0), /2 to 12/);
-  s = act(s, 'a', { t: 'aim', total: 7 }, T0);
-  assert.equal(s.players.a!.pos, 7);
-  assert.equal(s.players.a!.powerLeft, 0);
+  assert.equal(rounds, GAME_ROUNDS);
+  assert.deepEqual(s.winners, ['a']);
+  assert.equal(s.players.a!.placement, 1);
+  assert.equal(s.players.b!.placement, 2);
+  assert.ok(s.players.b!.credits > 0, 'income keeps flowing');
 });
