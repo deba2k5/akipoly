@@ -29,7 +29,7 @@ export function BattlePanel({ raid, pick, setPick, count, setCount }: BattleProp
         {total === 0 ? 'everything is on the field — watch it go.' : 'pick a troop, then tap any yellow open ground to drop it (not right next to buildings). Fell the Omega Core to win the duel!'}
       </p>
       <div className="sg-deck" role="radiogroup" aria-label="Troop to drop">
-        {kinds.map((k) => {
+        {kinds.map((k, i) => {
           const n = left(k);
           const on = pick === k;
           return (
@@ -50,6 +50,7 @@ export function BattlePanel({ raid, pick, setPick, count, setCount }: BattleProp
               )}
               <span className="sg-card__name">{k === 'hero' ? HEROES[raid.attackerHero].name.split(' ')[0] : UNITS[k].name}</span>
               <b className="sg-card__n">×{n}</b>
+              <span className="sg-card__key">{i + 1}</span>
             </button>
           );
         })}

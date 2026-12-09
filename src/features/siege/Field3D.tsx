@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import type { Shot, SimBuilding, SimGuard, SimUnit } from '../../../backend/src/domain/battle';
 import type { Building } from '../../../backend/src/domain/engine';
 import {
@@ -175,6 +175,7 @@ function BuildingSprite({
   units,
   selected,
   hidden,
+  struck,
   onClick,
 }: {
   b: FieldBuilding;
@@ -182,6 +183,7 @@ function BuildingSprite({
   units: Map<number, SimUnit> | null;
   selected: boolean;
   hidden: boolean;
+  struck: boolean;
   onClick?: () => void;
 }) {
   const def = BUILDINGS[b.kind];
@@ -196,7 +198,7 @@ function BuildingSprite({
   const firing = !!target && b.cooldown !== undefined && def.cooldown !== undefined && b.cooldown >= def.cooldown - 1;
   return (
     <div
-      className={`sg-sprite sg-sprite--bld ${onClick ? 'sg-sprite--click' : ''} ${b.kind === 'trap' ? 'sg-sprite--trap' : ''}`}
+      className={`sg-sprite sg-sprite--bld ${onClick ? 'sg-sprite--click' : ''} ${b.kind === 'trap' ? 'sg-sprite--trap' : ''} ${struck ? 'sg-struck' : ''}`}
       style={{ left: left(cx, cy), top: top(cx, cy), zIndex: b.kind === 'trap' || down ? 1 : depth(cx, cy), ['--s' as string]: def.size * ART_SCALE[b.kind] }}
       onClick={
         onClick
@@ -223,7 +225,26 @@ function BuildingSprite({
           <i style={{ width: `${(100 * b.hp!) / b.maxHp!}%` }} />
         </span>
       )}
+      {hurt && b.kind !== 'wall' && b.hp! < b.maxHp! / 2 && (
+        <span className="sg-fire" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+          <b />
+          <b />
+        </span>
+      )}
       {fresh && b.kind !== 'trap' && <span className="sg-boom" />}
+      {fresh && b.kind !== 'trap' && b.kind !== 'wall' && (
+        <span className="sg-debris" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+        </span>
+      )}
     </div>
   );
 }
@@ -233,24 +254,30 @@ function UnitSprite({ u, hero }: { u: SimUnit; hero: HeroId | null }) {
   if (!u.alive) {
     return (
       <div className="sg-sprite sg-sprite--unit" style={style}>
+        <span className="sg-poof" />
         <span className="sg-ghost">✝</span>
       </div>
     );
   }
+  const walking = !u.hit && (u.px !== u.x || u.py !== u.y);
   return (
-    <div className={`sg-sprite sg-sprite--unit sg-sprite--${u.kind}`} style={style}>
-      {u.kind === 'hero' ? (
-        hero && (
-          <span className={`sg-herofig ${u.hit ? 'sg-swing' : ''}`}>
-            <i className="sg-herofig__shadow" />
-            <HeroArt id={hero} view="side" flip={u.facingLeft} className="sg-herofig__art" />
+    <div className={`sg-sprite sg-sprite--unit sg-sprite--${u.kind} ${walking ? 'sg-walking' : ''}`} style={style}>
+      <span className="sg-dust" />
+      <span className="sg-spawn">
+        <span className="sg-unitshadow" />
+        {u.kind === 'hero' ? (
+          hero && (
+            <span className={`sg-herofig ${u.hit ? 'sg-swing' : ''}`}>
+              <i className="sg-herofig__shadow" />
+              <HeroArt id={hero} view="side" flip={u.facingLeft} className="sg-herofig__art" />
+            </span>
+          )
+        ) : (
+          <span className={`sg-troopfig ${u.hit ? 'sg-swing' : ''} ${u.facingLeft ? 'sg-troopfig--flip' : ''}`}>
+            <TroopArt kind={u.kind} />
           </span>
-        )
-      ) : (
-        <span className={`sg-troopfig ${u.hit ? 'sg-swing' : ''} ${u.facingLeft ? 'sg-troopfig--flip' : ''}`}>
-          <TroopArt kind={u.kind} />
-        </span>
-      )}
+        )}
+      </span>
       {u.hp < u.maxHp && (
         <span className="sg-hp sg-hp--unit">
           <i style={{ width: `${(100 * u.hp) / u.maxHp}%` }} />
@@ -387,6 +414,7 @@ function Field3D({
   label,
 }: Props) {
   const spritesRef = useRef<HTMLDivElement | null>(null);
+  const sceneRef = useRef<HTMLDivElement | null>(null);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
   const tick = frame?.sim.tick ?? 0;
   const live: FieldBuilding[] = frame?.sim.buildings ?? buildings;
@@ -399,18 +427,153 @@ function Field3D({
   const simCore = frame?.sim.buildings.find((b) => b.kind === 'core');
   const coreFellAt = simCore && !simCore.alive ? simCore.fellAt : null;
 
-  const tileAt = (e: MouseEvent) => {
+  // Buildings being hit this tick flash and shake; the field shakes when one falls.
+  const struck = new Set<number>();
+  let lastFall = -99;
+  if (frame) {
+    for (const u of frame.sim.units) if (u.alive && u.hit) struck.add(u.blocker ?? u.target ?? -1);
+    for (const b of frame.sim.buildings) if (!b.alive && b.fellAt != null && b.kind !== 'wall' && b.kind !== 'trap') lastFall = Math.max(lastFall, b.fellAt);
+  }
+  const quake = coreFellAt != null && tick - coreFellAt < 7;
+  const shake = !quake && tick - lastFall < 3;
+
+  // ---------------------------------------------------------------- camera
+  const zoomable = size === 'lg';
+  const [cam, setCam] = useState({ z: 1, x: 0, y: 0, ease: false });
+  const camRef = useRef(cam);
+  camRef.current = cam;
+  const fit = (z: number, x: number, y: number, ease: boolean) => {
+    const el = sceneRef.current;
+    const w = el?.clientWidth ?? 0;
+    const h = el?.clientHeight ?? 0;
+    const zz = Math.min(2.6, Math.max(1, z));
+    const mx = ((zz - 1) * w) / 2;
+    const my = ((zz - 1) * h) / 2;
+    return { z: zz, x: Math.max(-mx, Math.min(mx, x)), y: Math.max(-my, Math.min(my, y)), ease };
+  };
+  /** Zoom by `f` keeping the screen point (cx, cy) still. */
+  const zoomAt = (cx: number, cy: number, f: number, ease = false) => {
+    const el = sceneRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const px = cx - (r.left + r.width / 2);
+    const py = cy - (r.top + r.height / 2);
+    const c = camRef.current;
+    const z = Math.min(2.6, Math.max(1, c.z * f));
+    const k = z / c.z;
+    setCam(fit(z, px - (px - c.x) * k, py - (py - c.y) * k, ease));
+  };
+  const zoomBy = (f: number) => {
+    const el = sceneRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, f, true);
+  };
+  useEffect(() => {
+    const el = sceneRef.current;
+    if (!el || !zoomable) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.12 : 1 / 1.12);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomable]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------------------------------------------------------------- taps
+  const tileFrom = (clientX: number, clientY: number) => {
     const el = spritesRef.current;
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    const fx = (e.clientX - r.left) / r.width;
-    const fy = (e.clientY - r.top) / r.height;
+    const fx = (clientX - r.left) / r.width;
+    const fy = (clientY - r.top) / r.height;
     const d = (fx - 0.5) * SPAN; // x − y
     const s = fy * SPAN; // x + y
     const x = Math.floor((s + d) / 2 / UNIT);
     const y = Math.floor((s - d) / 2 / UNIT);
     return x >= 0 && y >= 0 && x < GRID && y < GRID ? { x, y } : null;
   };
+  const tileAt = (e: MouseEvent) => tileFrom(e.clientX, e.clientY);
+
+  const [ripples, setRipples] = useState<{ id: number; x: number; y: number; ok: boolean }[]>([]);
+  const rippleId = useRef(0);
+  const fire = (clientX: number, clientY: number) => {
+    const t = tileFrom(clientX, clientY);
+    if (!t || !onTile) return;
+    onTile(t.x, t.y);
+    if (mode === 'raid') {
+      const id = ++rippleId.current;
+      const ok = !mask || mask[t.y * GRID + t.x] === 1;
+      setRipples((rs) => [...rs.slice(-6), { id, x: (t.x + 0.5) * UNIT, y: (t.y + 0.5) * UNIT, ok }]);
+      window.setTimeout(() => setRipples((rs) => rs.filter((r) => r.id !== id)), 650);
+    }
+  };
+
+  // Tap = one action. Hold (in a raid) = keep dropping where the finger is. Drag = pan when zoomed. Two fingers = pinch zoom.
+  const ptrs = useRef(new Map<number, { x: number; y: number }>());
+  const g = useRef({ sx: 0, sy: 0, lx: 0, ly: 0, moved: false, held: false, pinch: 0, timer: 0, every: 0, swallow: false });
+  const [panning, setPanning] = useState(false);
+  const stopHold = () => {
+    window.clearTimeout(g.current.timer);
+    window.clearInterval(g.current.every);
+    g.current.timer = 0;
+    g.current.every = 0;
+  };
+  useEffect(() => stopHold, []);
+  const onDown = (e: PointerEvent) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const st = g.current;
+    if (ptrs.current.size === 1) {
+      Object.assign(st, { sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, held: false, pinch: 0, swallow: false });
+      if (armed && onTile && mode === 'raid') {
+        st.timer = window.setTimeout(() => {
+          st.held = true;
+          fire(st.lx, st.ly);
+          st.every = window.setInterval(() => fire(st.lx, st.ly), 180);
+        }, 280);
+      }
+    } else if (ptrs.current.size === 2 && zoomable) {
+      stopHold();
+      st.moved = true;
+      const [p1, p2] = [...ptrs.current.values()];
+      st.pinch = Math.hypot(p1!.x - p2!.x, p1!.y - p2!.y);
+    }
+  };
+  const onPtrMove = (e: PointerEvent) => {
+    if (!ptrs.current.has(e.pointerId)) return;
+    ptrs.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const st = g.current;
+    if (ptrs.current.size >= 2 && zoomable && st.pinch > 0) {
+      const [p1, p2] = [...ptrs.current.values()];
+      const d = Math.hypot(p1!.x - p2!.x, p1!.y - p2!.y);
+      if (d > 0) zoomAt((p1!.x + p2!.x) / 2, (p1!.y + p2!.y) / 2, d / st.pinch);
+      st.pinch = d;
+      return;
+    }
+    const dx = e.clientX - st.lx;
+    const dy = e.clientY - st.ly;
+    st.lx = e.clientX;
+    st.ly = e.clientY;
+    if (!st.moved && Math.hypot(e.clientX - st.sx, e.clientY - st.sy) > 8) {
+      st.moved = true;
+      if (!st.held) stopHold();
+    }
+    if (st.moved && !st.held && zoomable && camRef.current.z > 1) {
+      const c = camRef.current;
+      setCam(fit(c.z, c.x + dx, c.y + dy, false));
+      if (!panning) setPanning(true);
+    }
+  };
+  const onUp = (e: PointerEvent) => {
+    ptrs.current.delete(e.pointerId);
+    if (ptrs.current.size > 0) return;
+    const st = g.current;
+    stopHold();
+    st.swallow = st.moved || st.held;
+    if (panning) setPanning(false);
+  };
+
   const interactive = !!onTile || !!onHover;
   const onMove = (e: MouseEvent) => {
     const t = tileAt(e);
@@ -419,15 +582,39 @@ function Field3D({
     onHover?.(t);
   };
 
+  // Range ring for the picked defense while building.
+  const sel = mode === 'edit' && selectedId != null ? live.find((b) => b.id === selectedId) : undefined;
+  const selDef = sel ? BUILDINGS[sel.kind] : null;
+  const ring = (r: number, min = false) =>
+    sel && selDef ? (
+      <span
+        className={`sg-range ${min ? 'sg-range--min' : ''}`}
+        style={{
+          left: left((sel.x + selDef.size / 2) * UNIT, (sel.y + selDef.size / 2) * UNIT),
+          top: top((sel.x + selDef.size / 2) * UNIT, (sel.y + selDef.size / 2) * UNIT),
+          width: `${((2 * r * Math.SQRT2) / SPAN) * 100}%`,
+          height: `${((2 * r * Math.SQRT2) / SPAN) * 100}%`,
+        }}
+      />
+    ) : null;
+
   return (
     <div
-      className={`sg-scene sg-scene--${size} sg-scene--${mode} ${interactive ? 'sg-scene--interactive' : ''} ${armed ? 'sg-scene--armed' : ''}`}
+      ref={sceneRef}
+      className={`sg-scene sg-scene--${size} sg-scene--${mode} ${interactive ? 'sg-scene--interactive' : ''} ${armed ? 'sg-scene--armed' : ''} ${shake ? 'sg-scene--shake' : ''} ${quake ? 'sg-scene--quake' : ''} ${panning ? 'sg-scene--panning' : ''}`}
       aria-label={label}
+      onPointerDown={onTile || zoomable ? onDown : undefined}
+      onPointerMove={onTile || zoomable ? onPtrMove : undefined}
+      onPointerUp={onTile || zoomable ? onUp : undefined}
+      onPointerCancel={onTile || zoomable ? onUp : undefined}
       onClick={
         onTile
           ? (e) => {
-              const t = tileAt(e);
-              if (t) onTile(t.x, t.y);
+              if (g.current.swallow) {
+                g.current.swallow = false;
+                return;
+              }
+              fire(e.clientX, e.clientY);
             }
           : undefined
       }
@@ -441,65 +628,88 @@ function Field3D({
           : undefined
       }
     >
-      <div className="sg-world">
-        <div className="sg-slab" aria-hidden="true">
-          <i className="sg-slab__s" />
-          <i className="sg-slab__e" />
-        </div>
-        <Ground mask={mask} hover={interactive && (mode !== 'raid' || armed) ? hover : null} armed={!!armed} />
-        {ghost && ghostDef && (
-          <div
-            className={`sg-ghostprint ${ghost.ok ? 'sg-ghostprint--ok' : 'sg-ghostprint--bad'}`}
-            style={{
-              left: `calc(var(--t) * ${ghost.x})`,
-              top: `calc(var(--t) * ${ghost.y})`,
-              width: `calc(var(--t) * ${ghostDef.size})`,
-              height: `calc(var(--t) * ${ghostDef.size})`,
-            }}
-          />
-        )}
-      </div>
-
-      <div className="sg-sprites" ref={spritesRef}>
-        <Scenery seed={seed} />
-        {live.map((b) => (
-          <BuildingSprite
-            key={b.id}
-            b={b}
-            tick={tick}
-            units={units}
-            selected={selectedId === b.id}
-            hidden={b.kind === 'trap' && !revealTraps}
-            onClick={onBuilding && mode === 'edit' ? () => onBuilding(b.id) : undefined}
-          />
-        ))}
-        {ghost && ghostDef && ghostC && (
-          <div
-            className={`sg-sprite sg-sprite--ghost ${ghost.ok ? '' : 'sg-sprite--bad'}`}
-            style={{ left: left(...ghostC), top: top(...ghostC), zIndex: 90000, ['--s' as string]: ghostDef.size * ART_SCALE[ghost.kind] }}
-          >
-            <BuildingArt kind={ghost.kind} level={1} />
+      <div className={`sg-cam ${cam.ease ? 'sg-cam--ease' : ''}`} style={zoomable ? { transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})` } : undefined}>
+        <div className="sg-world">
+          <div className="sg-slab" aria-hidden="true">
+            <i className="sg-slab__s" />
+            <i className="sg-slab__e" />
           </div>
-        )}
-        {ownerHero && frame?.sim.guard ? (
-          <GuardSprite g={{ ...frame.sim.guard, hero: ownerHero }} tick={tick} />
-        ) : (
-          ownerHero &&
-          post &&
-          !frame && <GuardSprite g={{ x: post[0], y: post[1], hp: 1, maxHp: 1, alive: true, hit: false, facingLeft: false, diedAt: null, hero: ownerHero }} tick={0} />
-        )}
-        {frame?.sim.units.map((u) =>
-          u.alive || (u.diedAt !== null && tick - u.diedAt < 8) ? <UnitSprite key={u.id} u={u} hero={attackerHero ?? null} /> : null,
-        )}
-        {frame && frame.shots.length > 0 && (
-          <svg className="sg-shots" viewBox={`0 0 ${SPAN} ${SPAN / 2}`} preserveAspectRatio="none" aria-hidden="true">
-            {frame.shots.map((s) => (
-              <ShotMark key={s.key} s={s} age={tick - s.tick} />
-            ))}
-          </svg>
-        )}
+          <Ground mask={mask} hover={interactive && (mode !== 'raid' || armed) ? hover : null} armed={!!armed} />
+          {ghost && ghostDef && (
+            <div
+              className={`sg-ghostprint ${ghost.ok ? 'sg-ghostprint--ok' : 'sg-ghostprint--bad'}`}
+              style={{
+                left: `calc(var(--t) * ${ghost.x})`,
+                top: `calc(var(--t) * ${ghost.y})`,
+                width: `calc(var(--t) * ${ghostDef.size})`,
+                height: `calc(var(--t) * ${ghostDef.size})`,
+              }}
+            />
+          )}
+        </div>
+
+        <div className="sg-sprites" ref={spritesRef}>
+          {selDef?.range ? ring(selDef.range) : null}
+          {selDef?.minRange ? ring(selDef.minRange, true) : null}
+          <Scenery seed={seed} />
+          {live.map((b) => (
+            <BuildingSprite
+              key={b.id}
+              b={b}
+              tick={tick}
+              units={units}
+              selected={selectedId === b.id}
+              hidden={b.kind === 'trap' && !revealTraps}
+              struck={struck.has(b.id)}
+              onClick={onBuilding && mode === 'edit' ? () => onBuilding(b.id) : undefined}
+            />
+          ))}
+          {ghost && ghostDef && ghostC && (
+            <div
+              className={`sg-sprite sg-sprite--ghost ${ghost.ok ? '' : 'sg-sprite--bad'}`}
+              style={{ left: left(...ghostC), top: top(...ghostC), zIndex: 90000, ['--s' as string]: ghostDef.size * ART_SCALE[ghost.kind] }}
+            >
+              <BuildingArt kind={ghost.kind} level={1} />
+            </div>
+          )}
+          {ownerHero && frame?.sim.guard ? (
+            <GuardSprite g={{ ...frame.sim.guard, hero: ownerHero }} tick={tick} />
+          ) : (
+            ownerHero &&
+            post &&
+            !frame && <GuardSprite g={{ x: post[0], y: post[1], hp: 1, maxHp: 1, alive: true, hit: false, facingLeft: false, diedAt: null, hero: ownerHero }} tick={0} />
+          )}
+          {frame?.sim.units.map((u) =>
+            u.alive || (u.diedAt !== null && tick - u.diedAt < 8) ? <UnitSprite key={u.id} u={u} hero={attackerHero ?? null} /> : null,
+          )}
+          {ripples.map((r) => (
+            <span key={r.id} className={`sg-ripple ${r.ok ? '' : 'sg-ripple--bad'}`} style={{ left: left(r.x, r.y), top: top(r.x, r.y) }} />
+          ))}
+          {frame && frame.shots.length > 0 && (
+            <svg className="sg-shots" viewBox={`0 0 ${SPAN} ${SPAN / 2}`} preserveAspectRatio="none" aria-hidden="true">
+              {frame.shots.map((s) => (
+                <ShotMark key={s.key} s={s} age={tick - s.tick} />
+              ))}
+            </svg>
+          )}
+        </div>
       </div>
 
+      {zoomable && (
+        <div className="sg-zoom" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
+          <button type="button" onClick={() => zoomBy(1.3)} aria-label="Zoom in">
+            +
+          </button>
+          <button type="button" onClick={() => zoomBy(1 / 1.3)} aria-label="Zoom out">
+            −
+          </button>
+          {cam.z > 1 && (
+            <button type="button" onClick={() => setCam({ z: 1, x: 0, y: 0, ease: true })} aria-label="Reset view">
+              ⟲
+            </button>
+          )}
+        </div>
+      )}
       {mode !== 'edit' && attackerHero && (
         <span className="sg-scene__tag" style={{ background: HEROES[attackerHero].color, color: HEROES[attackerHero].ink }}>
           {label}

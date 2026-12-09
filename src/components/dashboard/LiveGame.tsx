@@ -39,7 +39,8 @@ export function MuteButton() {
       onClick={() => setMuted(!muted)}
       title={muted ? 'sound off' : 'sound on'}
     >
-      {muted ? '🔇 sound off' : '🔊 sound on'}
+      {muted ? '🔇' : '🔊'}
+      <span className="sg-btnlabel">{muted ? ' sound off' : ' sound on'}</span>
     </button>
   );
 }
@@ -81,7 +82,8 @@ function FullscreenButton({ target }: { target: RefObject<HTMLDivElement | null>
   };
   return (
     <button type="button" className="dd-btn dd-btn--ghost dd-btn--sm dd-mute sg-fs" onClick={() => void toggle()} title={on ? 'exit fullscreen' : 'play fullscreen in landscape'}>
-      {on ? '⤡ exit' : '⤢ fullscreen'}
+      {on ? '⤡' : '⤢'}
+      <span className="sg-btnlabel">{on ? ' exit' : ' fullscreen'}</span>
     </button>
   );
 }
@@ -150,6 +152,9 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   const [showResults, setShowResults] = useState(true);
   /** Which base fills the big view during a battle: your raid, or your own base under attack. */
   const [focus, setFocus] = useState<'raid' | 'home'>('raid');
+  const [railOpen, setRailOpen] = useState(false);
+  /** Drops sent but not yet confirmed, so holding to drop never asks for troops you no longer have. */
+  const pending = useRef<Record<string, number>>({});
   const stageRef = useRef<HTMLElement | null>(null);
   const confettiDone = useRef(false);
 
@@ -229,19 +234,44 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
 
   const onDropTile = async (x: number, y: number) => {
     if (!myRaid || !pick || !canDrop(myRaid.base, x, y)) return;
-    const left = pick === 'hero' ? (myRaid.heroReady ? 1 : 0) : myRaid.army[pick];
+    const unit = pick;
+    const left = (unit === 'hero' ? (myRaid.heroReady ? 1 : 0) : myRaid.army[unit]) - (pending.current[unit] ?? 0);
     if (left < 1) return;
-    const n = pick === 'hero' ? 1 : Math.min(count, left);
-    if (await play({ t: 'drop', unit: pick, x, y, n })) sfx.drop();
-    if (pick === 'hero') setPick(null);
+    const n = unit === 'hero' ? 1 : Math.min(count, left);
+    pending.current[unit] = (pending.current[unit] ?? 0) + n;
+    if (unit === 'hero') setPick(null);
+    try {
+      if (await play({ t: 'drop', unit, x, y, n })) sfx.drop();
+    } finally {
+      // The board update that follows carries the new army count.
+      window.setTimeout(() => {
+        pending.current[unit] = Math.max(0, (pending.current[unit] ?? 0) - n);
+      }, 400);
+    }
   };
+
+  // Number keys pick troops: 1 hero, 2 trooper, 3 ranger, 4 ram, 5 titan.
+  useEffect(() => {
+    if (board.phase !== 'battle' || !myRaid) return;
+    const order: UnitKind[] = ['hero', 'trooper', 'ranger', 'ram', 'titan'];
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const i = Number(e.key) - 1;
+      if (i >= 0 && i < order.length) {
+        setFocus('raid');
+        setPick(order[i]!);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [board.phase, !!myRaid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const opponentName = (id: string) => (id === 'dread' ? "Baron Dread's outpost" : `${board.players[id]?.name ?? '?'}'s base`);
   const secsLeft = Math.ceil(msLeft / 1000);
   const total = board.phase === 'build' ? (board.round === 1 ? TIMERS.firstBuild : TIMERS.build) : board.phase === 'battle' ? TIMERS.battle : TIMERS.results;
 
   return (
-    <div className={`dd sg sg--${board.phase}`} ref={rootRef}>
+    <div className={`dd sg sg--${board.phase} ${railOpen ? 'sg--rail' : ''}`} ref={rootRef}>
       <p className="sg-rotate" aria-hidden="true">
         <span>📱↻</span> turn your phone sideways to play in landscape
       </p>
@@ -269,6 +299,14 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
           </div>
         </dl>
         <div className="sg-bar__tools">
+          <button
+            type="button"
+            className={`dd-btn dd-btn--ghost dd-btn--sm dd-mute sg-railbtn ${railOpen ? 'on' : ''}`}
+            aria-pressed={railOpen}
+            onClick={() => setRailOpen((v) => !v)}
+          >
+            🏆<span className="sg-btnlabel"> standings</span>
+          </button>
           <FullscreenButton target={rootRef} />
           <MuteButton />
         </div>
