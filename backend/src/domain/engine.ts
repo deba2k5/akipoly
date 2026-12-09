@@ -258,12 +258,8 @@ function starterBase(): { base: Building[]; nextId: number } {
   const add = (kind: BuildingKind, x: number, y: number, level = 1) => {
     base.push({ id: id++, kind, level, x, y });
   };
+  // Only the great hall stands at the start, right in the middle. Everything else is bought and built.
   add('core', 12, 12);
-  add('mine', 6, 6);
-  add('cannon', 19, 12);
-  add('hangar', 5, 19);
-  // Free starter Barriers: a ring around the great hall.
-  ring(add, 10, 10, 17, 17);
   return { base, nextId: id };
 }
 

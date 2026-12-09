@@ -15,7 +15,7 @@ export const GAME_ROUNDS = 5;
 export const MIN_PLAYERS = 2;
 export const MAX_SEATS = 6;
 
-export const START_CREDITS = 2600;
+export const START_CREDITS = 3000;
 /** Paid to everyone at the start of every Build phase after the first. */
 export const ROUND_INCOME = 450;
 /** Share of the defender's credits an attacker loots at 100% destruction. */

@@ -311,25 +311,29 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
                   );
                 return (
                   <div className="sg-arena">
-                    <div className="sg-arena__main">{raidBig ? raidField(true) : homeField(true)}</div>
-                    <div className="sg-arena__side">
+                    <div className="sg-arena__main">
+                      {raidBig ? raidField(true) : homeField(true)}
                       {sideRaid ? (
-                        <button
-                          type="button"
-                          className="sg-swap"
-                          onClick={() => setFocus(raidBig ? 'home' : 'raid')}
-                          title="Show this one big"
-                        >
+                        <button type="button" className="sg-pip" onClick={() => setFocus(raidBig ? 'home' : 'raid')} title="Swap views">
                           {raidBig ? homeField(false) : raidField(false)}
-                          <span className="sg-swap__label">{raidBig ? '⛨ defend view — tap to enlarge' : '⚔ back to your raid'}</span>
+                          <span className="sg-pip__label">{raidBig ? '⛨ your base — tap to watch' : '⚔ back to your raid'}</span>
                         </button>
                       ) : (
-                        <p className="sg-hint">No one raids your base this round.</p>
-                      )}
-                      {board.phase === 'battle' && myRaid && (
-                        <BattlePanel raid={myRaid} pick={raidBig ? pick : null} setPick={(u) => { setFocus('raid'); setPick(u); }} count={count} setCount={setCount} />
+                        <span className="sg-pip sg-pip--empty">no one raids your base this round</span>
                       )}
                     </div>
+                    {board.phase === 'battle' && myRaid && (
+                      <BattlePanel
+                        raid={myRaid}
+                        pick={raidBig ? pick : null}
+                        setPick={(u) => {
+                          setFocus('raid');
+                          setPick(u);
+                        }}
+                        count={count}
+                        setCount={setCount}
+                      />
+                    )}
                   </div>
                 );
               })()}

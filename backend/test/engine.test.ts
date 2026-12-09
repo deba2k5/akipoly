@@ -34,6 +34,9 @@ function toBattle(s: GameState, now = T0): GameState {
   return s;
 }
 
+/** Build a Hangar (Sun Regent pays ₡160) so the player can train. */
+const withHangar = (s: GameState, id: string) => act(s, id, { t: 'place', kind: 'hangar', x: 5, y: 19 }, T0);
+
 /** Let every timer run out until the phase changes. */
 const timeout = (s: GameState) => applyTimeout(s, s.deadline!);
 
@@ -45,9 +48,8 @@ test('a new siege: starter base, credits, a build phase on a timer', () => {
   assert.equal(s.deadline, T0 + TIMERS.firstBuild);
   const a = s.players.a!;
   assert.equal(a.credits, START_CREDITS);
-  assert.deepEqual([...new Set(a.base.map((b) => b.kind))].sort(), ['cannon', 'core', 'hangar', 'mine', 'wall']);
-  // The great hall starts behind a ring of Barriers.
-  assert.equal(a.base.filter((b) => b.kind === 'wall').length, 28);
+  // Only the great hall stands at the start, in the middle of the field.
+  assert.deepEqual(a.base, [{ id: 1, kind: 'core', level: 1, x: 12, y: 12 }]);
   assert.equal(s.v, 2);
   assert.throws(() => newGame([{ id: 'a', name: 'A', hero: 'sun' }], T0), EngineError);
 });
@@ -57,11 +59,12 @@ test('building: placement rules, limits, upgrades gated by the core, selling', (
   // Sun Regent: 20% off.
   s = act(s, 'a', { t: 'place', kind: 'cannon', x: 4, y: 4 }, T0);
   s = act(s, 'a', { t: 'place', kind: 'cannon', x: 22, y: 4 }, T0);
-  assert.equal(s.players.a!.credits, START_CREDITS - 2 * 176);
+  s = act(s, 'a', { t: 'place', kind: 'cannon', x: 19, y: 12 }, T0);
+  assert.equal(s.players.a!.credits, START_CREDITS - 3 * 176);
   assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 5, y: 5 }, T0), /taken/); // overlaps the 2×2 cannon
   assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 1, y: 5 }, T0), /inside the base/);
   assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 14, y: 14 }, T0), /taken/); // the 4×4 core
-  // Core level 1 allows 3 cannons: the starter one plus these two.
+  // Core level 1 allows 3 cannons.
   assert.throws(() => act(s, 'a', { t: 'place', kind: 'cannon', x: 4, y: 22 }, T0), /Omega Core/);
   const cannon = s.players.a!.base.find((b) => b.kind === 'cannon')!;
   assert.throws(() => act(s, 'a', { t: 'upgrade', id: cannon.id }, T0), /Omega Core first/);
@@ -82,6 +85,9 @@ test('building: placement rules, limits, upgrades gated by the core, selling', (
 
 test('training fills hangar space; untraining refunds', () => {
   let s = game();
+  assert.equal(capacity(s.players.a!), 0);
+  assert.throws(() => act(s, 'a', { t: 'train', unit: 'trooper', n: 1 }, T0), /hangar space/);
+  s = withHangar(s, 'a');
   const a = s.players.a!;
   assert.equal(capacity(a), 12);
   s = act(s, 'a', { t: 'train', unit: 'titan', n: 2 }, T0);
@@ -89,7 +95,7 @@ test('training fills hangar space; untraining refunds', () => {
   assert.equal(armySpace(s.players.a!.army), 12);
   assert.throws(() => act(s, 'a', { t: 'train', unit: 'trooper', n: 1 }, T0), /hangar space/);
   s = act(s, 'a', { t: 'untrain', unit: 'titan', n: 1 }, T0);
-  assert.equal(s.players.a!.credits, START_CREDITS - 120 - 50);
+  assert.equal(s.players.a!.credits, START_CREDITS - 160 - 120 - 50);
   assert.equal(capacity({ base: s.players.a!.base, hero: 'micro' }), 17);
 });
 
@@ -127,11 +133,11 @@ test('round-robin pairings; the odd player out raids Baron Dread', () => {
 });
 
 test('drops: open ground only, from the army, hero once, stamped with the raid clock', () => {
-  let s = game();
+  let s = withHangar(game(), 'a');
   s = act(s, 'a', { t: 'train', unit: 'trooper', n: 4 }, T0);
   s = toBattle(s, T0 + 1000);
-  // Next to the starter mine at (6,6): not allowed. Open ground inside the base is fine.
-  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 5, y: 7, n: 1 }, T0 + 1000), /open ground/);
+  // Right next to Ben's core (12..15): not allowed. Open ground inside the base is fine.
+  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 11, y: 13, n: 1 }, T0 + 1000), /open ground/);
   assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 28, y: 3, n: 1 }, T0 + 1000), /open ground/);
   assert.ok(canDrop(s.raids[0]!.base, 22, 22));
   assert.throws(() => act(s, 'a', { t: 'drop', unit: 'ranger', x: 0, y: 0, n: 1 }, T0 + 1000), /left/);
@@ -228,7 +234,7 @@ test('duel winner: felling the core first, then deeper raid, then the faster one
 });
 
 test('a raid resolves into a crown, a bonus and loot', () => {
-  let s = game();
+  let s = withHangar(game(), 'a');
   s = act(s, 'a', { t: 'train', unit: 'trooper', n: 10 }, T0);
   s = toBattle(s, T0);
   for (const y of [3, 6, 9, 12]) {
@@ -242,12 +248,12 @@ test('a raid resolves into a crown, a bonus and loot', () => {
   assert.equal(s.duels[0]!.winner, 'a');
   assert.equal(s.players.a!.crowns, 1);
   assert.equal(s.players.a!.army.trooper, 2, 'undropped troops go home');
-  assert.equal(s.players.a!.credits, START_CREDITS - 200 + WIN_BONUS + ra.loot);
+  assert.equal(s.players.a!.credits, START_CREDITS - 160 - 200 + WIN_BONUS + ra.loot);
   assert.equal(s.players.b!.credits, START_CREDITS - ra.loot);
 });
 
 test(`a match lasts ${GAME_ROUNDS} rounds; most crowns wins the pot`, () => {
-  let s = game();
+  let s = withHangar(game(), 'a');
   let rounds = 0;
   for (let guard = 0; guard < 100 && s.phase !== 'over'; guard++) {
     if (s.phase === 'build') {

@@ -194,6 +194,7 @@ export default function BuildPanel({ board, me, tool, setTool, selected, setSele
         </>
       )}
 
+      {tab === 'army' && cap === 0 && <p className="sg-warn">Build a Hangar first: it houses your army.</p>}
       {tab === 'army' && (
         <ul className="sg-army">
           {TROOP_KINDS.map((k) => {
