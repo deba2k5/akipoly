@@ -272,7 +272,7 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
     const order: UnitKind[] = ['hero', ...TROOP_KINDS];
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      const i = Number(e.key) - 1;
+      const i = e.key === '0' ? 9 : Number(e.key) - 1;
       if (i >= 0 && i < order.length) {
         setFocus('raid');
         setPick(order[i]!);
