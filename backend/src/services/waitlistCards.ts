@@ -142,7 +142,7 @@ const allowed = new Set(
 function ipHashOf(req: IncomingMessage): string {
   const fwd = req.headers['x-forwarded-for'];
   const ip = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
-  return createHash('sha256').update(`raidhold:${ip}`).digest('hex').slice(0, 32);
+  return createHash('sha256').update(`akipoly:${ip}`).digest('hex').slice(0, 32);
 }
 
 async function readBody(req: IncomingMessage, max = 2048): Promise<string | null> {

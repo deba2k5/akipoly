@@ -1,5 +1,5 @@
 /**
- * The RAIDHOLD waitlist card: a 1200×675 SVG (X's 16:9 image size), so the same
+ * The Akipoly waitlist card: a 1200×675 SVG (X's 16:9 image size), so the same
  * markup renders on the page and rasterises to a PNG for download.
  * System fonts only: web fonts don't survive the trip through <canvas>.
  */
@@ -11,6 +11,7 @@ export const CARD_W = 1200;
 export const CARD_H = 675;
 const DISPLAY = "'Arial Black', 'Segoe UI Black', Impact, sans-serif";
 const BODY = "'Segoe UI', Arial, sans-serif";
+const INK = '#171717';
 
 /** Nested art SVGs fill the whole card viewport; this scales one to `h` px tall at (cx, top). */
 function Placed({ cx, top, h, children }: { cx: number; top: number; h: number; children: React.ReactNode }) {
@@ -43,84 +44,78 @@ const RaidCard = forwardRef<SVGSVGElement, Props>(function RaidCard({ number, ha
       height={CARD_H}
       className={className}
       role="img"
-      aria-label={`RAIDHOLD waitlist card number ${n} for ${name}`}
+      aria-label={`Akipoly waitlist card number ${n} for ${name}`}
     >
       <defs>
-        <radialGradient id="rc-bg" cx="70%" cy="40%" r="85%">
-          <stop offset="0" stopColor="#3f8a2a" />
-          <stop offset="0.45" stopColor="#173d16" />
-          <stop offset="1" stopColor="#07140a" />
-        </radialGradient>
-        <linearGradient id="rc-gold" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#fff6b0" />
-          <stop offset="0.5" stopColor="#ffd23f" />
-          <stop offset="1" stopColor="#f08c00" />
-        </linearGradient>
-        <linearGradient id="rc-frame" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#ffe68a" />
-          <stop offset="0.5" stopColor="#c98a12" />
-          <stop offset="1" stopColor="#ffe68a" />
-        </linearGradient>
-        <pattern id="rc-grid" width="64" height="32" patternUnits="userSpaceOnUse">
-          <path d="M0 16 L32 0 L64 16 L32 32 Z" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="1.5" />
+        <pattern id="rc-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+          <circle cx="12" cy="12" r="2" fill="rgba(23,23,23,0.16)" />
         </pattern>
-        <radialGradient id="rc-glow" cx="50%" cy="50%" r="50%">
-          <stop offset="0" stopColor="rgba(255,214,80,0.45)" />
-          <stop offset="1" stopColor="rgba(255,214,80,0)" />
-        </radialGradient>
-        <clipPath id="rc-clip">
-          <rect x="18" y="18" width={CARD_W - 36} height={CARD_H - 36} rx="34" />
+        <pattern id="rc-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+          <path d="M40 0H0V40" fill="none" stroke="rgba(23,23,23,0.12)" strokeWidth="2" />
+        </pattern>
+        <clipPath id="rc-right">
+          <rect x="668" y="34" width="490" height="590" rx="18" />
         </clipPath>
       </defs>
 
-      <rect width={CARD_W} height={CARD_H} rx="44" fill="#1a0e00" />
-      <rect x="8" y="8" width={CARD_W - 16} height={CARD_H - 16} rx="40" fill="url(#rc-frame)" />
-      <g clipPath="url(#rc-clip)">
-        <rect width={CARD_W} height={CARD_H} fill="url(#rc-bg)" />
-        <rect width={CARD_W} height={CARD_H} fill="url(#rc-grid)" />
-        <ellipse cx="910" cy="400" rx="330" ry="250" fill="url(#rc-glow)" />
-        {/* ground */}
-        <path d={`M590 560 L910 400 L1230 560 L910 720 Z`} fill="#5aa832" stroke="#2f6b1c" strokeWidth="6" />
-        <Placed cx={910} top={130} h={400}>
+      {/* hard shadow + card body */}
+      <rect x="22" y="22" width={CARD_W - 30} height={CARD_H - 30} rx="30" fill={INK} />
+      <rect x="8" y="8" width={CARD_W - 30} height={CARD_H - 30} rx="30" fill="#fff500" stroke={INK} strokeWidth="6" />
+      <rect x="8" y="8" width={CARD_W - 30} height={CARD_H - 30} rx="30" fill="url(#rc-dots)" />
+
+      {/* right art panel */}
+      <rect x="676" y="42" width="490" height="590" rx="18" fill={INK} />
+      <g clipPath="url(#rc-right)">
+        <rect x="668" y="34" width="490" height="590" fill="#9db7fb" />
+        <rect x="668" y="34" width="490" height="590" fill="url(#rc-grid)" />
+        <path d="M913 380 L1153 500 L913 620 L673 500 Z" fill="#b8f28b" stroke={INK} strokeWidth="6" />
+        <Placed cx={913} top={70} h={440}>
           <BuildingArt kind="core" level={3} />
         </Placed>
-        <Placed cx={1065} top={345} h={210}>
+        <Placed cx={1070} top={330} h={220}>
           <BuildingArt kind={tower} level={2} />
         </Placed>
-        <Placed cx={730} top={390} h={170}>
+        <Placed cx={760} top={380} h={190}>
           <TroopArt kind={troop} />
         </Placed>
-        <Placed cx={770} top={60} h={150}>
+        <Placed cx={1060} top={50} h={150}>
           <TroopArt kind="wasp" />
         </Placed>
       </g>
-      <rect x="18" y="18" width={CARD_W - 36} height={CARD_H - 36} rx="34" fill="none" stroke="#1a0e00" strokeWidth="5" />
+      <rect x="668" y="34" width="490" height="590" rx="18" fill="none" stroke={INK} strokeWidth="6" />
 
       {/* left column */}
       <g fontFamily={DISPLAY}>
-        <text x="70" y="118" fontSize="74" fill="url(#rc-gold)" stroke="#2a1500" strokeWidth="9" paintOrder="stroke" letterSpacing="2">
-          RAIDHOLD
+        <text x="64" y="122" fontSize="86" fill={INK} letterSpacing="1">
+          AKIPOLY
         </text>
-        <rect x="70" y="150" width="330" height="46" rx="23" fill="rgba(0,0,0,0.55)" stroke="#ffd23f" strokeWidth="3" />
-        <text x="235" y="182" fontSize="22" fill="#ffd23f" textAnchor="middle" letterSpacing="4">
-          FOUNDING RAIDER
-        </text>
-        <text x="62" y="400" fontSize="178" fill="url(#rc-gold)" stroke="#2a1500" strokeWidth="14" paintOrder="stroke" letterSpacing="-4">
+        <g transform="rotate(-3 220 172)">
+          <rect x="70" y="146" width="320" height="50" rx="10" fill={INK} />
+          <text x="230" y="180" fontSize="23" fill="#fff500" textAnchor="middle" letterSpacing="3">
+            FOUNDING RAIDER
+          </text>
+        </g>
+        <text x="72" y="396" fontSize="172" fill={INK} letterSpacing="-4">
           #{n}
         </text>
-        <text x="72" y="492" fontSize="52" fill="#ffffff" stroke="#07140a" strokeWidth="8" paintOrder="stroke" fontFamily={BODY} fontWeight="800">
-          {name.length > 16 ? `${name.slice(0, 15)}…` : name}
+        <text x="64" y="388" fontSize="172" fill="#ffffff" stroke={INK} strokeWidth="6" paintOrder="stroke" letterSpacing="-4">
+          #{n}
         </text>
       </g>
-      <g fontFamily={BODY} fontWeight="700">
-        <rect x="70" y="548" width="250" height="56" rx="14" fill="#0b1f3a" stroke="#6ab7ff" strokeWidth="3" />
-        <circle cx="102" cy="576" r="13" fill="none" stroke="#6ab7ff" strokeWidth="5" />
-        <path d="M95 581 L102 566 L109 581" fill="none" stroke="#6ab7ff" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-        <text x="126" y="585" fontSize="26" fill="#ffffff">
+      <g fontFamily={BODY} fontWeight="800">
+        <rect x="70" y="430" width="560" height="74" rx="14" fill={INK} />
+        <rect x="64" y="424" width="560" height="74" rx="14" fill="#ffffff" stroke={INK} strokeWidth="5" />
+        <text x="90" y="475" fontSize="42" fill={INK}>
+          {name.length > 18 ? `${name.slice(0, 17)}…` : name}
+        </text>
+        <rect x="64" y="540" width="232" height="58" rx="12" fill="#9db7fb" stroke={INK} strokeWidth="5" />
+        <path d="M86 584a16 16 0 0 1 32 0" fill="none" stroke={INK} strokeWidth="5" strokeLinecap="round" />
+        <path d="M95 584a7 7 0 0 1 14 0" fill="none" stroke={INK} strokeWidth="5" strokeLinecap="round" />
+        <text x="130" y="580" fontSize="26" fill={INK}>
           Built on Arc
         </text>
-        <text x="342" y="585" fontSize="24" fill="#d8f5c8">
-          {preview ? 'preview · claim it to make it yours' : 'Build your hold. Raid theirs.'}
+        <text x="314" y="580" fontSize="21" fill={INK} fontWeight="700">
+          {preview ? 'preview · claim to make it yours' : 'Build. Raid. Take the pot.'}
         </text>
       </g>
     </svg>

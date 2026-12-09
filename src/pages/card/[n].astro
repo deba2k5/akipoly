@@ -1,5 +1,5 @@
 ---
-import '../../styles/raidhold.css';
+import '../../styles/akipoly-site.css';
 import Head from '../../components/rh/Head.astro';
 import Nav from '../../components/rh/Nav.astro';
 import Footer from '../../components/rh/Footer.astro';
@@ -20,7 +20,7 @@ try {
   loaded = false;
 }
 const num = String(n).padStart(4, '0');
-const title = card ? `@${card.handle} claimed RAIDHOLD card #${num}` : `RAIDHOLD founding raider card #${num}`;
+const title = card ? `@${card.handle} claimed Akipoly card #${num}` : `Akipoly founding raider card #${num}`;
 ---
 
 <!doctype html>
@@ -28,7 +28,7 @@ const title = card ? `@${card.handle} claimed RAIDHOLD card #${num}` : `RAIDHOLD
   <head>
     <Head
       title={title}
-      description="Pick your number from 1 to 9999, share your card on X and join the RAIDHOLD waitlist. A live base-building raid game built on Arc."
+      description="Pick your number from 1 to 9999, share your card on X and join the Akipoly waitlist. A live base-building raid game built on Arc."
       image="/og-card.png"
     />
   </head>

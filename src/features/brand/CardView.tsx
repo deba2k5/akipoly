@@ -36,7 +36,7 @@ export default function CardView({ n, initial, loaded }: { n: number; initial: C
       </div>
       <p className="rh-sub" style={{ marginInline: 'auto' }}>
         {card
-          ? 'Pick your own number from 1 to 9999 and join the RAIDHOLD waitlist. One card per X handle.'
+          ? 'Pick your own number from 1 to 9999 and join the Akipoly waitlist. One card per X handle.'
           : 'Nobody has claimed this number yet. It could be yours.'}
       </p>
       <div className="rh-cta">
@@ -44,7 +44,7 @@ export default function CardView({ n, initial, loaded }: { n: number; initial: C
           🎟 {card || !done ? 'Claim your number' : `Claim #${num}`}
         </a>
         <a className="rh-btn rh-btn--ghost rh-btn--lg" href="/">
-          What is RAIDHOLD?
+          What is Akipoly?
         </a>
       </div>
     </>

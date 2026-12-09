@@ -4,23 +4,47 @@ import ArcGlyph from './ArcGlyph.astro';
 interface Props { home?: boolean }
 const { home = false } = Astro.props;
 const at = (id: string) => (home ? `#${id}` : `/#${id}`);
+const path = Astro.url.pathname.replace(/\/+$/, '') || '/';
+const links = [
+  { href: at('how'), label: 'How to play' },
+  { href: at('rules'), label: 'Rules' },
+  { href: at('army'), label: 'Army' },
+  { href: at('waitlist'), label: 'Waitlist' },
+  { href: '/docs', label: 'Guide', current: path === '/docs' },
+];
 ---
-<header class="rh-nav">
+<header class="rh-nav" id="rh-nav">
   <div class="rh-wrap rh-nav__in">
-    <a class="rh-logo" href="/" aria-label="RAIDHOLD home">
+    <a class="rh-logo" href="/" aria-label="Akipoly home">
       <Emblem size={38} />
-      <span class="rh-word">RAIDHOLD</span>
+      <span class="rh-word">Akipoly</span>
     </a>
     <nav class="rh-nav__links" aria-label="Site">
-      <a href={at('how')}>How to play</a>
-      <a href={at('rules')}>Rules</a>
-      <a href={at('army')}>Army</a>
-      <a href={at('waitlist')}>Waitlist</a>
-      <a href="/docs">Guide</a>
+      {links.map((l) => <a href={l.href} aria-current={l.current ? 'page' : undefined}>{l.label}</a>)}
     </nav>
     <div class="rh-nav__end">
       <a class="rh-arc" href={at('arc')}><ArcGlyph /> Built on Arc</a>
-      <a class="rh-btn rh-btn--gold" href="/play">⚔ Play</a>
+      <a class="rh-btn rh-btn--gold" href="/play" aria-current={path === '/play' ? 'page' : undefined}>⚔ Play</a>
+      <button type="button" class="rh-menu" aria-expanded="false" aria-controls="rh-sheet" aria-label="Menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
+          <path class="rh-menu__a" d="M4 7h16M4 12h16M4 17h16" />
+        </svg>
+      </button>
     </div>
   </div>
+  <nav class="rh-sheet" id="rh-sheet" aria-label="Menu">
+    {links.map((l) => <a href={l.href} aria-current={l.current ? 'page' : undefined}>{l.label}</a>)}
+    <a href={at('arc')}>Built on Arc</a>
+  </nav>
 </header>
+<script>
+  const nav = document.getElementById('rh-nav');
+  const btn = nav?.querySelector<HTMLButtonElement>('.rh-menu');
+  const set = (open: boolean) => {
+    nav?.classList.toggle('open', open);
+    btn?.setAttribute('aria-expanded', String(open));
+  };
+  btn?.addEventListener('click', () => set(!nav?.classList.contains('open')));
+  nav?.querySelectorAll('.rh-sheet a').forEach((a) => a.addEventListener('click', () => set(false)));
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && set(false));
+</script>

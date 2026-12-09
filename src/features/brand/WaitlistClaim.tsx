@@ -4,13 +4,13 @@ import { cardApi as api } from '../../lib/api';
 
 import type { Card } from '../../lib/api';
 
-const KEY = 'raidhold:card';
+const KEY = 'akipoly:card';
 const HANDLE_RE = /^[A-Za-z0-9_]{1,15}$/;
 const pad = (n: number) => String(n).padStart(4, '0');
 const clean = (h: string) => h.trim().replace(/^@+/, '').replace(/^https?:\/\/(www\.)?(x|twitter)\.com\//i, '').split(/[/?#]/)[0]!;
 
 export function shareText(n: number) {
-  return `I claimed RAIDHOLD founding raider card #${pad(n)} ⚔️\n\nBuild your hold. Raid theirs. A base-building raid game with USDC pots, built on Arc.\n\nPick your number 👇`;
+  return `I claimed Akipoly founding raider card #${pad(n)} ⚔️\n\nBuild your hold. Raid theirs. A base-building raid game with USDC pots, built on Arc.\n\nPick your number 👇`;
 }
 export const shareUrl = (n: number) =>
   `https://x.com/intent/post?text=${encodeURIComponent(shareText(n))}&url=${encodeURIComponent(`${location.origin}/card/${pad(n)}`)}`;
@@ -29,7 +29,7 @@ async function downloadPng(svg: SVGSVGElement, n: number) {
   if (!blob) return;
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `raidhold-card-${pad(n)}.png`;
+  a.download = `akipoly-card-${pad(n)}.png`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }

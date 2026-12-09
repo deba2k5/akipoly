@@ -1,5 +1,5 @@
 ---
-import '../styles/raidhold.css';
+import '../styles/akipoly-site.css';
 import Head from '../components/rh/Head.astro';
 import Nav from '../components/rh/Nav.astro';
 import Footer from '../components/rh/Footer.astro';
@@ -34,7 +34,7 @@ const tag = (k: BuildingKind) =>
 <html lang="en" class="rh">
   <head>
     <Head
-      title="RAIDHOLD: Build your hold. Raid theirs."
+      title="Akipoly: Build your hold. Raid theirs."
       description="A live multiplayer base-building raid game. Build a fortress on the clock, raid your rival while they raid you, and take the USDC pot. Built on Arc."
     />
   </head>
@@ -46,7 +46,7 @@ const tag = (k: BuildingKind) =>
         <div class="rh-wrap rh-hero__in">
           <div>
             <span class="rh-pill"><i aria-hidden="true"></i> Season 1 · Arc testnet</span>
-            <h1><span class="rh-word">RAIDHOLD</span></h1>
+            <h1><span class="rh-word">Akipoly</span></h1>
             <p class="rh-tagline">Build your hold. <em>Raid theirs.</em> Take the pot.</p>
             <p class="rh-lede">
               A live multiplayer base-building raid game. Build a fortress against the clock, then <b>raid your rival while
@@ -56,20 +56,24 @@ const tag = (k: BuildingKind) =>
               <a class="rh-btn rh-btn--gold rh-btn--lg" href="/play">⚔ Play now</a>
               <a class="rh-btn rh-btn--x rh-btn--lg" href="#waitlist">🎟 Claim your number</a>
             </div>
-            <ul class="rh-chips" aria-label="At a glance">
-              <li><b>2–6</b>players</li>
-              <li><b>5</b>rounds</li>
-              <li><b>45s</b>live raids</li>
-              <li><b>10</b>troops · <b>15</b> buildings</li>
+            <ul class="rh-stats" aria-label="At a glance">
+              <li><b>2–6</b><span>players</span></li>
+              <li><b>5</b><span>rounds</span></li>
+              <li><b>45s</b><span>live raids</span></li>
+              <li><b>25</b><span>units</span></li>
             </ul>
           </div>
           <div class="rh-screen">
             <span class="rh-screen__tag">▶ 30s trailer</span>
-            <video id="trailer" src="/media/raidhold-trailer.mp4" poster="/media/raidhold-trailer.jpg" autoplay muted loop playsinline preload="metadata"></video>
+            <video id="trailer" src="/media/akipoly-trailer.mp4" poster="/media/akipoly-trailer.jpg" autoplay muted loop playsinline preload="metadata"></video>
             <button type="button" class="rh-screen__sound" id="trailer-sound" aria-pressed="false">🔇 Sound off</button>
           </div>
         </div>
       </section>
+
+      <div class="rh-marquee" aria-hidden="true">
+        <div class="rh-marquee__track"><span>BUILD YOUR HOLD<b>✦</b></span><span>RAID THEIRS<b>✦</b></span><span>TAKE THE POT<b>✦</b></span><span>2–6 PLAYERS<b>✦</b></span><span>5 ROUNDS<b>✦</b></span><span>USDC POTS<b>✦</b></span><span>BUILT ON ARC<b>✦</b></span><span>CLAIM YOUR NUMBER<b>✦</b></span><span>BUILD YOUR HOLD<b>✦</b></span><span>RAID THEIRS<b>✦</b></span><span>TAKE THE POT<b>✦</b></span><span>2–6 PLAYERS<b>✦</b></span><span>5 ROUNDS<b>✦</b></span><span>USDC POTS<b>✦</b></span><span>BUILT ON ARC<b>✦</b></span><span>CLAIM YOUR NUMBER<b>✦</b></span></div>
+      </div>
 
       <section class="rh-sec" id="how">
         <div class="rh-wrap">
@@ -79,7 +83,7 @@ const tag = (k: BuildingKind) =>
           <ol class="rh-steps">
             <li class="rh-step rh-reveal">
               <span class="rh-step__n">1</span>
-              <div class="rh-step__art"><BuildingArt kind="frost" level={2} /></div>
+              <div class="rh-step__art"><BuildingArt kind="frost" level={2} icon /></div>
               <h3>Build <small>45s</small></h3>
               <p>Spend credits on defenses, walls, mines and hangars. Train troops for your next raid. Guard your <b>Omega Core</b>: if it falls, you lose the duel.</p>
             </li>
@@ -91,7 +95,7 @@ const tag = (k: BuildingKind) =>
             </li>
             <li class="rh-step rh-reveal">
               <span class="rh-step__n">3</span>
-              <div class="rh-step__art"><BuildingArt kind="core" level={3} /></div>
+              <div class="rh-step__art"><BuildingArt kind="core" level={3} icon /></div>
               <h3>Win the crown</h3>
               <p>Destroy more of their base than they destroy of yours, or flatten their Omega Core, to take the crown and loot. Most crowns after 5 rounds takes the pot.</p>
             </li>
@@ -136,17 +140,17 @@ const tag = (k: BuildingKind) =>
           <h3 class="rh-tabs-title">Buildings</h3>
           <ul class="rh-roster">
             <li class="rh-unit rh-reveal">
-              <div class="rh-unit__art"><BuildingArt kind="core" level={2} /></div>
+              <div class="rh-unit__art"><BuildingArt kind="core" level={2} icon /></div>
               <h3>{BUILDINGS.core.name}</h3>
               <p>Your heart. Lose it and you lose the duel.</p>
-              <span class="rh-unit__tag rh-unit__tag--def">core</span>
+              <span class="rh-unit__tag rh-unit__tag--core">core</span>
             </li>
             {DEFENSES.map((k) => (
               <li class="rh-unit rh-reveal">
-                <div class="rh-unit__art"><BuildingArt kind={k} level={2} /></div>
+                <div class="rh-unit__art"><BuildingArt kind={k} level={2} icon /></div>
                 <h3>{BUILDINGS[k].name}</h3>
                 <p>{DEFENSE_BLURB[k]}</p>
-                <span class="rh-unit__tag rh-unit__tag--def">{tag(k)}</span>
+                <span class={`rh-unit__tag rh-unit__tag--${tag(k)}`}>{tag(k)}</span>
               </li>
             ))}
           </ul>
@@ -155,7 +159,7 @@ const tag = (k: BuildingKind) =>
 
       <section class="rh-sec rh-sec--band" id="waitlist">
         <div class="rh-wrap rh-wl">
-          <div>
+          <div class="rh-wl__intro">
             <p class="rh-kicker">Waitlist · founding raiders</p>
             <h2 class="rh-h2">Claim your <span>number.</span></h2>
             <p class="rh-sub" style="margin-bottom:0">
@@ -166,6 +170,15 @@ const tag = (k: BuildingKind) =>
               <li><b>2</b> Pick your number</li>
               <li><b>3</b> Share your card on X to join</li>
             </ol>
+            <div class="rh-wl__count" aria-live="polite">
+              <span class="rh-wl__countnum" id="wl-count">····</span>
+              <span>founding numbers claimed<br /><small>of 9,999. Low numbers go first.</small></span>
+            </div>
+            <ul class="rh-wl__perks">
+              <li><span>🎟</span><div><b>Yours for good</b> One number per X handle, locked to you.</div></li>
+              <li><span>🖼</span><div><b>Your own card page</b> A shareable link and a downloadable card.</div></li>
+              <li><span>📣</span><div><b>First to know</b> Add an email and we'll tell you when Season 1 opens.</div></li>
+            </ul>
           </div>
           <WaitlistClaim client:load />
         </div>
@@ -176,10 +189,10 @@ const tag = (k: BuildingKind) =>
           <div class="rh-arcband rh-reveal">
             <div class="rh-arcband__mark"><ArcGlyph size={64} /></div>
             <div>
-              <p class="rh-kicker" style="color:#a8d4ff">Built on Arc</p>
+              <p class="rh-kicker">Built on Arc</p>
               <h2>Real stakes, settled in USDC.</h2>
               <p>
-                RAIDHOLD runs on Arc, the stablecoin-native chain where USDC is the money and the gas. Buy-ins go into the pot
+                Akipoly runs on Arc, the stablecoin-native chain where USDC is the money and the gas. Buy-ins go into the pot
                 and the winner is paid in USDC on Arc. Sign in with email or Google and a wallet is created for you: no seed phrase.
               </p>
               <ul>
@@ -222,6 +235,14 @@ const tag = (k: BuildingKind) =>
         { rootMargin: '0px 0px -60px 0px' },
       );
       document.querySelectorAll('.rh-reveal').forEach((el) => io.observe(el));
+      const countEl = document.getElementById('wl-count');
+      if (countEl) {
+        import('../lib/api').then(({ cardApi }) =>
+          cardApi<{ total: number }>('', undefined, 25000)
+            .then((r) => (countEl.textContent = r.total.toLocaleString('en-US')))
+            .catch(() => (countEl.textContent = '—')),
+        );
+      }
     </script>
   </body>
 </html>

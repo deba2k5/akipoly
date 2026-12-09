@@ -300,7 +300,7 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
       </p>
       <header className="dd-bar">
         <div className="dd-bar__title">
-          <span className="dd-bar__eyebrow">raidhold · built on arc</span>
+          <span className="dd-bar__eyebrow">akipoly · built on arc</span>
           <h2>{title}</h2>
         </div>
         <dl className="dd-bar__stats">
