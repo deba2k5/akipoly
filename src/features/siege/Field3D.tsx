@@ -38,6 +38,9 @@ const ART_SCALE: Record<BuildingKind, number> = {
   mortar: 1.08,
   flak: 1.08,
   prism: 1.05,
+  frost: 1.05,
+  flame: 1.08,
+  aegis: 1.05,
   wall: 1,
   trap: 1,
   airmine: 1,
@@ -194,6 +197,9 @@ function BuildingSprite({
   const cx = (b.x + def.size / 2) * UNIT;
   const cy = (b.y + def.size / 2) * UNIT;
   const down = b.alive === false;
+  // Sparkle only when the level goes up while this sprite is on screen.
+  const firstLevel = useRef(b.level);
+  const leveled = b.level > firstLevel.current;
   if (hidden && !down) return null;
   const fresh = down && b.fellAt != null && tick - b.fellAt < 14;
   const trap = isTrap(b.kind);
@@ -218,6 +224,7 @@ function BuildingSprite({
         kind={b.kind}
         level={b.level}
         aim={aim}
+        idle={!target && !down}
         firing={firing}
         down={down}
         fresh={fresh}
@@ -239,6 +246,7 @@ function BuildingSprite({
           <b />
         </span>
       )}
+      {!down && leveled && <span key={`lv${b.level}`} className="sg-levelup" aria-hidden="true" />}
       {fresh && !trap && <span className="sg-boom" />}
       {fresh && !trap && b.kind !== 'wall' && (
         <span className="sg-debris" aria-hidden="true">
@@ -254,7 +262,7 @@ function BuildingSprite({
   );
 }
 
-function UnitSprite({ u, hero }: { u: SimUnit; hero: HeroId | null }) {
+function UnitSprite({ u, hero, tick }: { u: SimUnit; hero: HeroId | null; tick: number }) {
   const style = { left: left(u.x, u.y), top: top(u.x, u.y), zIndex: depth(u.x, u.y) + 1 };
   if (!u.alive) {
     return (
@@ -266,7 +274,7 @@ function UnitSprite({ u, hero }: { u: SimUnit; hero: HeroId | null }) {
   }
   const walking = !u.hit && (u.px !== u.x || u.py !== u.y);
   return (
-    <div className={`sg-sprite sg-sprite--unit sg-sprite--${u.kind} ${walking ? 'sg-walking' : ''} ${u.air ? 'sg-sprite--air' : ''}`} style={style}>
+    <div className={`sg-sprite sg-sprite--unit sg-sprite--${u.kind} ${walking ? 'sg-walking' : ''} ${u.air ? 'sg-sprite--air' : ''} ${u.slowUntil > tick ? 'sg-chilled' : ''}`} style={style}>
       <span className="sg-dust" />
       <span className="sg-spawn">
         <span className="sg-unitshadow" />
@@ -355,6 +363,34 @@ function ShotMark({ s, age }: { s: Shot & { key: string }; age: number }) {
             [-380, -160],
             [340, 120],
           ].map(([dx, dy], i) => <circle key={i} cx={to[0] + dx!} cy={to[1] + dy!} r={260 + 160 * age} className="sg-flakpuff" />)}
+      </g>
+    );
+  }
+  if (s.by === 'frost') {
+    const t0 = Math.max(0, t - 0.35);
+    return (
+      <g className="sg-shot sg-shot--frost">
+        <line x1={from[0] + (to[0] - from[0]) * t0} y1={from[1] + (to[1] - from[1]) * t0} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-iceshard" />
+        {age >= 1 && <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.414 * Math.min(1, age / 2)} ry={s.splash * 0.707 * Math.min(1, age / 2)} className="sg-frostring" />}
+      </g>
+    );
+  }
+  if (s.by === 'flame') {
+    return (
+      <g className="sg-shot sg-shot--flame">
+        <line x1={from[0]} y1={from[1]} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-flamejet" />
+        <line x1={from[0]} y1={from[1]} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-flamecore" />
+        {age >= 1 && <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.1} ry={s.splash * 0.55} className="sg-scorch" />}
+      </g>
+    );
+  }
+  if (s.by === 'bomb') {
+    const [bx, by0] = proj(s.toX, s.toY);
+    const y = by0 - AIR_LIFT * (1 - t);
+    return (
+      <g className="sg-shot sg-shot--bomb">
+        {age < 2 ? <circle cx={bx} cy={y} r={200} className="sg-ball" /> : <circle cx={bx} cy={by0} r={s.splash} className="sg-impact sg-impact--bomb" />}
+        {splash}
       </g>
     );
   }
@@ -475,6 +511,34 @@ function Field3D({
     for (const b of frame.sim.buildings) if (!b.alive && b.fellAt != null && b.kind !== 'wall' && !isTrap(b.kind)) lastFall = Math.max(lastFall, b.fellAt);
   }
   const quake = coreFellAt != null && tick - coreFellAt < 7;
+
+  // Floating numbers: HP lost (red) or healed (green) since the last frame.
+  const hpSeen = useRef(new Map<string, number>());
+  const pops = useRef<{ key: string; x: number; y: number; n: number; tick: number; lift: number }[]>([]);
+  const seenTick = useRef(-1);
+  const milestones = useRef<{ text: string; tick: number } | null>(null);
+  const lastPct = useRef(0);
+  if (frame && tick !== seenTick.current) {
+    const fresh = tick - seenTick.current <= 2 && seenTick.current >= 0;
+    const next = new Map<string, number>();
+    const note = (k: string, hp: number, x: number, y: number, lift: number, min: number) => {
+      next.set(k, hp);
+      const was = hpSeen.current.get(k);
+      if (!fresh || was === undefined) return;
+      const d = hp - was;
+      if (Math.abs(d) >= min) pops.current.push({ key: `${k}:${tick}`, x, y, n: d, tick, lift });
+    };
+    for (const b of frame.sim.buildings) if (b.kind !== 'wall' && !isTrap(b.kind)) note(`b${b.id}`, b.hp, b.cx, b.cy, ART_TOP[b.kind] / 50, 8);
+    for (const u of frame.sim.units) if (u.alive || hpSeen.current.has(`u${u.id}`)) note(`u${u.id}`, u.hp, u.x, u.y, u.air ? 1.9 : 1.3, 4);
+    hpSeen.current = next;
+    pops.current = pops.current.filter((p) => tick - p.tick < 8).slice(-40);
+    const pct = frame.sim.destruction;
+    if (fresh && lastPct.current < 50 && pct >= 50) milestones.current = { text: '★ 50% destroyed!', tick };
+    if (fresh && lastPct.current < 100 && pct >= 100) milestones.current = { text: '★★★ 100% — total destruction!', tick };
+    lastPct.current = pct;
+    seenTick.current = tick;
+  }
+  const banner = milestones.current && tick - milestones.current.tick < 22 ? milestones.current : null;
   const shake = !quake && tick - lastFall < 3;
 
   // ---------------------------------------------------------------- camera
@@ -720,8 +784,18 @@ function Field3D({
             !frame && <GuardSprite g={{ x: post[0], y: post[1], hp: 1, maxHp: 1, alive: true, hit: false, facingLeft: false, diedAt: null, hero: ownerHero }} tick={0} />
           )}
           {frame?.sim.units.map((u) =>
-            u.alive || (u.diedAt !== null && tick - u.diedAt < 8) ? <UnitSprite key={u.id} u={u} hero={attackerHero ?? null} /> : null,
+            u.alive || (u.diedAt !== null && tick - u.diedAt < 8) ? <UnitSprite key={u.id} u={u} hero={attackerHero ?? null} tick={tick} /> : null,
           )}
+          {frame &&
+            pops.current.map((p) => (
+              <span
+                key={p.key}
+                className={`sg-num ${p.n > 0 ? 'sg-num--heal' : ''}`}
+                style={{ left: left(p.x, p.y), top: top(p.x, p.y), ['--lift' as string]: p.lift }}
+              >
+                {p.n > 0 ? `+${p.n}` : p.n}
+              </span>
+            ))}
           {ripples.map((r) => (
             <span key={r.id} className={`sg-ripple ${r.ok ? '' : 'sg-ripple--bad'}`} style={{ left: left(r.x, r.y), top: top(r.x, r.y) }} />
           ))}
@@ -753,6 +827,11 @@ function Field3D({
       {mode !== 'edit' && attackerHero && (
         <span className="sg-scene__tag" style={{ background: HEROES[attackerHero].color, color: HEROES[attackerHero].ink }}>
           {label}
+        </span>
+      )}
+      {banner && (
+        <span key={banner.tick} className="sg-milestone">
+          {banner.text}
         </span>
       )}
       {coreFellAt != null && (

@@ -244,6 +244,9 @@ export function dreadBase(round: number): Building[] {
   if (round >= 4) add('mortar', 8, 17);
   if (round >= 3) add('flak', 8, 8);
   if (round >= 5) add('prism', 18, 18);
+  if (round >= 2) add('frost', 18, 6);
+  if (round >= 4) add('flame', 5, 13);
+  if (round >= 5) add('aegis', 8, 15);
   add('mine', 5, 5, 1);
   add('mine', 21, 21, 1);
   add('mine', 21, 5, 1);

@@ -78,6 +78,9 @@ export interface SimBuilding {
   fellAt: number | null;
   /** Prism Beam: consecutive hits on the current target. */
   streak: number;
+  /** Aegis Generator: percent damage reduction it grants, and its reach. */
+  reduce: number;
+  aura: number;
 }
 
 export interface SimUnit {
@@ -103,6 +106,10 @@ export interface SimUnit {
   mineX: number;
   /** Flies over Barriers; only some defenses can hit it. */
   air: boolean;
+  /** Draws defense fire. */
+  taunt: boolean;
+  /** Chilled by a Frost Tower until this tick: half speed. */
+  slowUntil: number;
   splash: number;
   heal: number;
   /** Faces left when it last moved left. */
@@ -139,7 +146,7 @@ export interface Shot {
   toX: number;
   toY: number;
   /** Defense kind, 'unit' for an attacker's ranged hit, 'guard' for the defending hero. */
-  by: BuildingKind | 'unit' | 'guard';
+  by: BuildingKind | 'unit' | 'guard' | 'bomb';
   splash: number;
   /** The target flies (for drawing the hit up in the air). */
   air?: boolean;
@@ -257,6 +264,8 @@ export function createSim(setup: BattleSetup): Sim {
       splash: def.splash ?? 0,
       fellAt: null,
       streak: 0,
+      reduce: lvl.reduce ?? 0,
+      aura: def.aura ?? 0,
     };
   });
   const drops = setup.drops
@@ -311,7 +320,9 @@ function spawn(sim: Sim, drop: Drop) {
       wallX: def.wallX * (isHero ? mods.heroWallX : 1),
       mineX: def.mineX ?? 1,
       air: def.air ?? false,
-      splash: isHero ? mods.heroSplash : 0,
+      taunt: def.taunt ?? false,
+      slowUntil: 0,
+      splash: isHero ? mods.heroSplash : (def.splash ?? 0),
       heal: isHero ? mods.heroHeal : (def.heal ?? 0),
       facingLeft: false,
       diedAt: null,
@@ -342,6 +353,12 @@ function pickTarget(sim: Sim, u: SimUnit): number | null {
 
 function damageBuilding(sim: Sim, b: SimBuilding, amount: number) {
   if (!b.alive) return;
+  // The strongest Aegis Generator in reach shields it.
+  let shield = 0;
+  for (const a of sim.buildings) {
+    if (a.aura > 0 && a.alive && a.reduce > shield && dist2ToRect(b, a.cx, a.cy) <= a.aura * a.aura) shield = a.reduce;
+  }
+  if (shield > 0) amount = Math.max(1, Math.floor((amount * (100 - shield)) / 100));
   b.hp -= amount;
   if (b.hp > 0) return;
   b.hp = 0;
@@ -361,11 +378,15 @@ function damageBuilding(sim: Sim, b: SimBuilding, amount: number) {
   }
 }
 
+/** Chilled troops move at half speed and reload every other tick. */
+const chilled = (sim: Sim, u: SimUnit) => u.slowUntil > sim.tick;
+const speedOf = (sim: Sim, u: SimUnit) => (chilled(sim, u) ? u.speed >> 1 : u.speed);
+
 function unitAct(sim: Sim, u: SimUnit, byId: Map<number, SimBuilding>) {
   u.px = u.x;
   u.py = u.y;
   u.hit = false;
-  if (u.cooldown > 0) u.cooldown -= 1;
+  if (u.cooldown > 0 && (!chilled(sim, u) || sim.tick % 2 === 0)) u.cooldown -= 1;
 
   if (u.prefers === 'troops') {
     medicAct(sim, u);
@@ -397,7 +418,8 @@ function unitAct(sim: Sim, u: SimUnit, byId: Map<number, SimBuilding>) {
     u.cooldown = UNITS[u.kind].cooldown;
     u.hit = true;
     const hit = goal.kind === 'wall' ? u.damage * u.wallX : goal.kind === 'mine' ? u.damage * u.mineX : u.damage;
-    if (u.range >= 2000) sim.shots.push({ fromX: u.x, fromY: u.y, toX: goal.cx, toY: goal.cy, by: 'unit', splash: u.splash });
+    if (u.kind === 'blimp') sim.shots.push({ fromX: u.x, fromY: u.y, toX: goal.cx, toY: goal.cy, by: 'bomb', splash: u.splash, air: true });
+    else if (u.range >= 2000) sim.shots.push({ fromX: u.x, fromY: u.y, toX: goal.cx, toY: goal.cy, by: 'unit', splash: u.splash });
     damageBuilding(sim, goal, hit);
     if (u.splash > 0) {
       for (const b of sim.buildings) {
@@ -427,7 +449,7 @@ function unitAct(sim: Sim, u: SimUnit, byId: Map<number, SimBuilding>) {
   const dy = ny - u.y;
   const len = Math.floor(Math.sqrt(dx * dx + dy * dy));
   if (len === 0) return;
-  const step = Math.min(u.speed, len);
+  const step = Math.min(speedOf(sim, u), len);
   const tx = u.x + Math.trunc((dx * step) / len);
   const ty = u.y + Math.trunc((dy * step) / len);
   const tileX = Math.floor(tx / UNIT);
@@ -464,7 +486,7 @@ function medicAct(sim: Sim, u: SimUnit) {
   const len = Math.floor(Math.sqrt(dx * dx + dy * dy));
   const keep = 900;
   if (len <= keep) return;
-  const step = Math.min(u.speed, len - keep);
+  const step = Math.min(speedOf(sim, u), len - keep);
   const tx = u.x + Math.trunc((dx * step) / len);
   const ty = u.y + Math.trunc((dy * step) / len);
   const tileX = Math.floor(tx / UNIT);
@@ -567,14 +589,18 @@ function defenseAct(sim: Sim, b: SimBuilding, unitsById: Map<number, SimUnit>) {
     return d <= b.range * b.range && d >= minR * minR;
   };
   let t = b.target !== null ? unitsById.get(b.target) : undefined;
-  if (!t || !inRange(t)) {
+  // A Bulwark in range pulls the fire off anything else.
+  const taunting = !t?.taunt && sim.units.some((u) => u.taunt && inRange(u));
+  if (!t || !inRange(t) || taunting) {
     t = undefined;
     let bestD = Infinity;
+    let bestTaunt = false;
     for (const u of sim.units) {
       if (!inRange(u)) continue;
       const d = dist2(u.x, u.y, b.cx, b.cy);
-      if (d < bestD) {
+      if ((u.taunt && !bestTaunt) || (u.taunt === bestTaunt && d < bestD)) {
         bestD = d;
+        bestTaunt = u.taunt;
         t = u;
       }
     }
@@ -589,7 +615,10 @@ function defenseAct(sim: Sim, b: SimBuilding, unitsById: Map<number, SimUnit>) {
   b.streak += 1;
   sim.shots.push({ fromX: b.cx, fromY: b.cy, toX: t.x, toY: t.y, by: b.kind, splash: b.splash, air: t.air });
   const victims = b.splash > 0 ? sim.units.filter((u) => u.alive && canHit(b.kind, u.air) && dist2(u.x, u.y, t!.x, t!.y) <= b.splash * b.splash) : [t];
-  for (const u of victims) hurtUnit(sim, u, dmg);
+  for (const u of victims) {
+    hurtUnit(sim, u, dmg);
+    if (def.slow) u.slowUntil = Math.max(u.slowUntil, sim.tick + def.slow);
+  }
 }
 
 /** Advance one tick. */

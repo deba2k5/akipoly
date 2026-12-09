@@ -39,6 +39,9 @@ function playSounds(shots: Shot[], fell: SimBuilding[], died: SimUnit[], melee: 
       case 'prism': sfx.prism(pan); break;
       case 'trap': sfx.trap(pan); break;
       case 'airmine': sfx.skymine(pan); break;
+      case 'frost': sfx.frost(pan); break;
+      case 'flame': sfx.flame(pan); break;
+      case 'bomb': sfx.bomb(pan); break;
       case 'unit':
       case 'guard': sfx.pew(pan); break;
     }

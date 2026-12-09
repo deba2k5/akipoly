@@ -365,3 +365,63 @@ test('the new troops can be trained and dropped', () => {
   const raid = s.raids.find((r) => r.attacker === 'a')!;
   assert.equal(raid.drops.length, 3);
 });
+
+// ---------------------------------------------------------------- round three: more troops and buildings
+
+test('Frost Tower chills troops: they cover less ground', () => {
+  const far = (base: Building[]) => {
+    const sim = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'titan', x: 2, y: 13, n: 1 }] }), 40);
+    return sim.units[0]!.x;
+  };
+  const plain = far([core()]);
+  const frosty = far([core(), { id: 2, kind: 'frost', level: 1, x: 5, y: 17 }]);
+  assert.ok(frosty < plain, `chilled titan got to x=${frosty}, unchilled to x=${plain}`);
+});
+
+test('a Bulwark draws the fire of defenses in range', () => {
+  const base: Building[] = [core(), { id: 2, kind: 'cannon', level: 1, x: 8, y: 13 }];
+  const sim = createSim({
+    base,
+    defenderHero: null,
+    attackerHero: 'sun',
+    drops: [
+      { tick: 1, unit: 'trooper', x: 3, y: 13, n: 1 },
+      { tick: 1, unit: 'bulwark', x: 2, y: 16, n: 1 },
+    ],
+  });
+  runTo(sim, 30);
+  const cannon = sim.buildings.find((b) => b.kind === 'cannon')!;
+  const bulwark = sim.units.find((u) => u.kind === 'bulwark')!;
+  assert.equal(cannon.target, bulwark.id, 'the cannon shoots the Bulwark, not the closer trooper');
+  assert.equal(sim.units.find((u) => u.kind === 'trooper')!.hp, sim.units.find((u) => u.kind === 'trooper')!.maxHp);
+});
+
+test('an Aegis Generator shields the buildings around it', () => {
+  const hit = (base: Building[]) => {
+    const sim = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'trooper', x: 9, y: 13, n: 5 }] }), 120);
+    const c = sim.buildings.find((b) => b.kind === 'core')!;
+    return c.maxHp - c.hp;
+  };
+  const bare = hit([core()]);
+  const shielded = hit([core(), { id: 2, kind: 'aegis', level: 1, x: 18, y: 13 }]);
+  assert.ok(shielded < bare, `shielded core took ${shielded}, bare core ${bare}`);
+});
+
+test('Blast Blimps fly over Barriers and bomb with splash; Marksmen hit from range', () => {
+  const walls: Building[] = [];
+  let id = 10;
+  for (let y = 3; y <= 24; y++) walls.push({ id: id++, kind: 'wall', level: 3, x: 6, y });
+  const base: Building[] = [core(), { id: 2, kind: 'cannon', level: 1, x: 8, y: 12 }, { id: 3, kind: 'mine', level: 1, x: 8, y: 14 }, ...walls];
+  const sim = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'blimp', x: 2, y: 13, n: 1 }] }), 200);
+  assert.ok(sim.buildings.filter((b) => b.kind === 'wall').every((b) => b.alive), 'flew over the Barriers');
+  assert.ok(sim.buildings.find((b) => b.kind === 'cannon')!.hp < sim.buildings.find((b) => b.kind === 'cannon')!.maxHp, 'bombed the cannon');
+  assert.ok(sim.buildings.find((b) => b.kind === 'mine')!.hp < sim.buildings.find((b) => b.kind === 'mine')!.maxHp, 'the splash hit the mine next to it');
+
+  const ms = createSim({ base: [core(), { id: 2, kind: 'cannon', level: 1, x: 12, y: 3 }], defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'marksman', x: 13, y: 0, n: 1 }] });
+  let firstHitAt: number | null = null;
+  for (let i = 0; i < 60 && firstHitAt === null; i++) {
+    runTo(ms, ms.tick + 1);
+    if (ms.buildings.find((b) => b.kind === 'cannon')!.hp < ms.buildings.find((b) => b.kind === 'cannon')!.maxHp) firstHitAt = ms.tick;
+  }
+  assert.ok(firstHitAt !== null, 'the marksman hit the cannon');
+});

@@ -154,7 +154,9 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   const [focus, setFocus] = useState<'raid' | 'home'>('raid');
   const [railOpen, setRailOpen] = useState(false);
   /** Drops sent but not yet confirmed, so holding to drop never asks for troops you no longer have. */
-  const pending = useRef<Record<string, number>>({});
+  // Drops sent but not yet reflected in the army count: `base` is the count when the first went out.
+  const pending = useRef<Record<string, { base: number; n: number; at: number }>>({});
+  const raidRef = useRef<(typeof board.raids)[number] | null>(null);
   const stageRef = useRef<HTMLElement | null>(null);
   const confettiDone = useRef(false);
 
@@ -188,6 +190,7 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   const act = (a: Action) => void play(a);
   const inRaid = board.phase === 'battle' || board.phase === 'results';
   const myRaid = inRaid && meId ? board.raids.find((r) => r.attacker === meId) ?? null : null;
+  raidRef.current = myRaid;
   const theirRaid = inRaid && meId ? board.raids.find((r) => r.defender === meId) ?? null : null;
   // Spectators watch the first duel.
   const watchA = !meId && inRaid ? board.raids[0] ?? null : null;
@@ -238,31 +241,29 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   };
 
   const onDropTile = async (x: number, y: number) => {
-    if (!myRaid || !pick) return;
-    if (!canDrop(myRaid.base, x, y)) {
+    const raid = raidRef.current;
+    if (!raid || !pick) return;
+    if (!canDrop(raid.base, x, y)) {
       sfx.deny();
       return;
     }
     const unit = pick;
-    const left = (unit === 'hero' ? (myRaid.heroReady ? 1 : 0) : myRaid.army[unit]) - (pending.current[unit] ?? 0);
+    const have = unit === 'hero' ? (raid.heroReady ? 1 : 0) : raid.army[unit];
+    let p: { base: number; n: number; at: number } | undefined = pending.current[unit];
+    // Once the count moves (or 3 s pass) the server has answered: start counting afresh.
+    if (p && (have !== p.base || Date.now() - p.at > 3000)) p = undefined;
+    const left = have - (p?.n ?? 0);
     if (left < 1) {
       sfx.deny();
       return;
     }
     const n = unit === 'hero' ? 1 : Math.min(count, left);
-    pending.current[unit] = (pending.current[unit] ?? 0) + n;
+    pending.current[unit] = { base: have, n: (p?.n ?? 0) + n, at: Date.now() };
     if (unit === 'hero') setPick(null);
-    try {
-      if (await play({ t: 'drop', unit, x, y, n })) {
-        if (unit === 'hero') sfx.heroDrop();
-        else sfx.drop();
-      }
-    } finally {
-      // The board update that follows carries the new army count.
-      window.setTimeout(() => {
-        pending.current[unit] = Math.max(0, (pending.current[unit] ?? 0) - n);
-      }, 400);
-    }
+    if (await play({ t: 'drop', unit, x, y, n })) {
+      if (unit === 'hero') sfx.heroDrop();
+      else sfx.drop();
+    } else delete pending.current[unit];
   };
 
   // Number keys pick troops in deck order: 1 is the hero, then the troops.

@@ -172,6 +172,9 @@ export type BuildingKind =
   | 'mortar'
   | 'flak'
   | 'prism'
+  | 'frost'
+  | 'flame'
+  | 'aegis'
   | 'wall'
   | 'trap'
   | 'airmine'
@@ -188,6 +191,8 @@ export interface BuildingLevel {
   income?: number;
   /** Hangars: army capacity. */
   capacity?: number;
+  /** Aegis Generator: percent less damage taken by buildings in its aura. */
+  reduce?: number;
 }
 
 export interface BuildingDef {
@@ -213,6 +218,10 @@ export interface BuildingDef {
   /** Prism Beam: each hit on the same target adds this share of base damage, up to `rampMax`× (percent). */
   ramp?: number;
   rampMax?: number;
+  /** Frost Tower: troops it hits move and attack at half speed for this many ticks. */
+  slow?: number;
+  /** Aegis Generator: shields buildings within this reach (milli-tiles). */
+  aura?: number;
   /** How many the Omega Core allows at core level 1, 2, 3. */
   limit: [number, number, number];
 }
@@ -272,6 +281,27 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     range: 6000, cooldown: 3, hits: 'both', ramp: 40, rampMax: 500,
     limit: [0, 1, 2],
   },
+  frost: {
+    kind: 'frost', name: 'Frost Tower', size: 2, color: '#81D4FA', icon: '❄',
+    blurb: 'Fires ice shards that chill a whole group: chilled troops move and strike at half speed. Hits fliers too.',
+    levels: [{ cost: 420, hp: 900, damage: 14 }, { cost: 680, hp: 1200, damage: 20 }, { cost: 980, hp: 1550, damage: 28 }],
+    range: 6500, cooldown: 15, splash: 1400, slow: 30, hits: 'both',
+    limit: [1, 1, 2],
+  },
+  flame: {
+    kind: 'flame', name: 'Flame Vent', size: 2, color: '#FF5722', icon: '♨',
+    blurb: 'A short-range fire jet that roasts every walker in front of it.',
+    levels: [{ cost: 360, hp: 1000, damage: 34 }, { cost: 600, hp: 1300, damage: 50 }, { cost: 880, hp: 1700, damage: 70 }],
+    range: 3200, cooldown: 6, splash: 1300,
+    limit: [1, 2, 2],
+  },
+  aegis: {
+    kind: 'aegis', name: 'Aegis Generator', size: 2, color: '#26C6DA', icon: '⛉',
+    blurb: 'Projects a shield: buildings near it take less damage while it stands. Unlocks at Omega Core level 2.',
+    levels: [{ cost: 700, hp: 1300, reduce: 20 }, { cost: 1000, hp: 1700, reduce: 28 }, { cost: 1400, hp: 2200, reduce: 35 }],
+    aura: 4500,
+    limit: [0, 1, 1],
+  },
   wall: {
     kind: 'wall', name: 'Barrier', size: 1, color: '#8A8A8A', icon: '▦',
     blurb: 'Blocks the way. Troops must break through. Ring your Omega Core with them.',
@@ -300,7 +330,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
 };
 export const BUILDING_KINDS = Object.keys(BUILDINGS) as BuildingKind[];
-export const DEFENSES: readonly BuildingKind[] = ['cannon', 'coil', 'lance', 'mortar', 'flak', 'prism'];
+export const DEFENSES: readonly BuildingKind[] = ['cannon', 'coil', 'lance', 'mortar', 'flak', 'prism', 'frost', 'flame'];
 /** Hidden, single-use: they don't block drops and only their owner sees them. */
 export const TRAPS: readonly BuildingKind[] = ['trap', 'airmine'];
 export const isTrap = (k: BuildingKind) => TRAPS.includes(k);
@@ -316,7 +346,7 @@ export const isDefense = (k: BuildingKind) => DEFENSES.includes(k);
 
 // ---------------------------------------------------------------- troops
 
-export type TroopKind = 'trooper' | 'ranger' | 'looter' | 'ram' | 'medic' | 'wasp' | 'titan';
+export type TroopKind = 'trooper' | 'ranger' | 'looter' | 'ram' | 'marksman' | 'medic' | 'bulwark' | 'wasp' | 'blimp' | 'titan';
 export type UnitKind = TroopKind | 'hero';
 
 export interface UnitDef {
@@ -345,6 +375,10 @@ export interface UnitDef {
   air?: boolean;
   /** HP restored each second to troops within HEAL_RADIUS. */
   heal?: number;
+  /** Splash radius of its hits on buildings (milli-tiles). */
+  splash?: number;
+  /** Draws the fire of defenses in range. */
+  taunt?: boolean;
 }
 
 /** Reach of healing (Field Medic, Mending Sigil), milli-tiles. */
@@ -367,13 +401,25 @@ export const UNITS: Record<UnitKind, UnitDef> = {
     kind: 'ram', name: 'Ram Drone', icon: '✹', blurb: 'Rushes the nearest Barrier and blows a hole in it.',
     cost: 50, space: 2, hp: 70, damage: 80, cooldown: 1, range: 500, speed: 210, prefers: 'wall', wallX: 12,
   },
+  marksman: {
+    kind: 'marksman', name: 'Marksman', icon: '⌖', blurb: 'Fragile sharpshooter: hits defenses hard from far outside most of their reach.',
+    cost: 45, space: 2, hp: 90, damage: 75, cooldown: 25, range: 6500, speed: 100, prefers: 'defense', wallX: 1,
+  },
   medic: {
     kind: 'medic', name: 'Field Medic', icon: '✚', blurb: 'Never attacks. Follows your army and heals every troop around it.',
     cost: 70, space: 3, hp: 220, damage: 0, cooldown: 10, range: 1200, speed: 115, prefers: 'troops', wallX: 1, heal: 28,
   },
+  bulwark: {
+    kind: 'bulwark', name: 'Bulwark', icon: '⛊', blurb: 'Carries a tower shield and draws every defense in range onto itself.',
+    cost: 60, space: 3, hp: 950, damage: 14, cooldown: 12, range: 600, speed: 95, prefers: 'defense', wallX: 1, taunt: true,
+  },
   wasp: {
     kind: 'wasp', name: 'Sky Wasp', icon: '✈', blurb: 'Flies over Barriers. Cannons, Mortars and Spark Traps cannot touch it.',
     cost: 90, space: 4, hp: 300, damage: 32, cooldown: 10, range: 1000, speed: 145, prefers: 'any', wallX: 1, air: true,
+  },
+  blimp: {
+    kind: 'blimp', name: 'Blast Blimp', icon: '◍', blurb: 'A slow airship that drifts over Barriers to defenses and drops bombs that splash.',
+    cost: 110, space: 5, hp: 520, damage: 110, cooldown: 24, range: 400, speed: 80, prefers: 'defense', wallX: 1, air: true, splash: 1400,
   },
   titan: {
     kind: 'titan', name: 'Siege Titan', icon: '⛨', blurb: 'Huge armour, walks straight to the defenses.',
@@ -384,7 +430,7 @@ export const UNITS: Record<UnitKind, UnitDef> = {
     cost: 0, space: 0, hp: 1800, damage: 75, cooldown: 10, range: 800, speed: 110, prefers: 'any', wallX: 1,
   },
 };
-export const TROOP_KINDS: TroopKind[] = ['trooper', 'ranger', 'looter', 'ram', 'medic', 'wasp', 'titan'];
+export const TROOP_KINDS: TroopKind[] = ['trooper', 'ranger', 'looter', 'ram', 'marksman', 'medic', 'bulwark', 'wasp', 'blimp', 'titan'];
 /** Troops a player may drop on one tile in one tap. */
 export const MAX_DROP = 5;
 

@@ -35,7 +35,7 @@ interface Props {
   play: (a: Action) => void;
 }
 
-const SHOP: BuildingKind[] = ['wall', 'cannon', 'lance', 'coil', 'mortar', 'flak', 'prism', 'trap', 'airmine', 'mine', 'hangar'];
+const SHOP: BuildingKind[] = ['wall', 'cannon', 'lance', 'coil', 'mortar', 'flak', 'prism', 'frost', 'flame', 'aegis', 'trap', 'airmine', 'mine', 'hangar'];
 
 export const cr = (n: number) => `₡${n.toLocaleString('en-US')}`;
 
@@ -50,6 +50,9 @@ function statLine(kind: BuildingKind, level: number): string {
   if (def.hits === 'air') bits.push('air only');
   if (def.hits === 'both' && !def.trigger) bits.push('hits air + ground');
   if (def.ramp) bits.push('ramps up on one target');
+  if (def.slow) bits.push('chills troops');
+  if (def.hits === 'ground' && l.damage && !def.trigger) bits.push('ground only');
+  if (l.reduce) bits.push(`shields nearby −${l.reduce}% dmg`);
   if (l.income) bits.push(`+${cr(l.income)}/round`);
   if (l.capacity) bits.push(`${l.capacity} army space`);
   return bits.join(' · ');

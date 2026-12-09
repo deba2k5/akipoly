@@ -213,6 +213,23 @@ export const sfx = {
     noise(0, 0.45, 0.11, pan, 700);
     tone(90, 0, 0.4, 'sawtooth', 0.06, 40, pan);
   },
+  frost: (pan = 0) => {
+    if (!throttle('frost', 180)) return;
+    tone(1760, 0, 0.12, 'sine', 0.025, 2640, pan);
+    tone(2350, 0.04, 0.14, 'triangle', 0.015, 1180, pan);
+    noise(0, 0.12, 0.02, pan);
+  },
+  flame: (pan = 0) => {
+    if (!throttle('flame', 200)) return;
+    noise(0, 0.28, 0.07, pan, 900);
+    tone(120, 0, 0.25, 'sawtooth', 0.02, 80, pan);
+  },
+  bomb: (pan = 0) => {
+    if (!throttle('bomb', 160)) return;
+    tone(900, 0, 0.18, 'sine', 0.02, 300, pan);
+    noise(0.18, 0.5, 0.12, pan, 500);
+    tone(70, 0.18, 0.4, 'sine', 0.08, 35, pan);
+  },
   skymine: (pan = 0) => {
     if (!throttle('skymine', 120)) return;
     tone(380, 0, 0.18, 'sawtooth', 0.04, 1600, pan);
