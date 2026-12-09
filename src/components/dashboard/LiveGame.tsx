@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { placementError, type Action, type GameState } from '../../../backend/src/domain/engine';
 import type { GameView, LobbyView } from '../../../backend/src/shared/protocol';
 import { BUILDINGS, HEROES, TIMERS, canDrop, type BuildingKind, type UnitKind } from '../../../backend/src/shared/siege';
@@ -40,6 +40,48 @@ export function MuteButton() {
       title={muted ? 'sound off' : 'sound on'}
     >
       {muted ? '🔇 sound off' : '🔊 sound on'}
+    </button>
+  );
+}
+
+type FsEl = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void> | void; webkitFullscreenEnabled?: boolean };
+type LockableOrientation = ScreenOrientation & { lock?: (o: string) => Promise<void> };
+
+/** Puts the siege screen into fullscreen and, where the phone allows it, locks it to landscape. */
+function FullscreenButton({ target }: { target: RefObject<HTMLDivElement | null> }) {
+  const [on, setOn] = useState(false);
+  const [can, setCan] = useState(false);
+  useEffect(() => {
+    const d = document as FsDoc;
+    setCan(!!(d.fullscreenEnabled || d.webkitFullscreenEnabled));
+    const sync = () => setOn(!!(d.fullscreenElement || d.webkitFullscreenElement));
+    document.addEventListener('fullscreenchange', sync);
+    document.addEventListener('webkitfullscreenchange', sync);
+    return () => {
+      document.removeEventListener('fullscreenchange', sync);
+      document.removeEventListener('webkitfullscreenchange', sync);
+    };
+  }, []);
+  if (!can) return null;
+  const toggle = async () => {
+    const d = document as FsDoc;
+    try {
+      if (d.fullscreenElement || d.webkitFullscreenElement) {
+        await (d.exitFullscreen ? d.exitFullscreen() : d.webkitExitFullscreen?.());
+        return;
+      }
+      const el = target.current as FsEl | null;
+      if (!el) return;
+      await (el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : el.webkitRequestFullscreen?.());
+      await (screen.orientation as LockableOrientation | undefined)?.lock?.('landscape').catch(() => undefined);
+    } catch {
+      // Some browsers refuse fullscreen or orientation lock; the landscape layout still works when the phone is turned.
+    }
+  };
+  return (
+    <button type="button" className="dd-btn dd-btn--ghost dd-btn--sm dd-mute sg-fs" onClick={() => void toggle()} title={on ? 'exit fullscreen' : 'play fullscreen in landscape'}>
+      {on ? '⤡ exit' : '⤢ fullscreen'}
     </button>
   );
 }
@@ -99,6 +141,7 @@ interface TableProps {
 /** The full siege screen. */
 export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended, msLeft, busy, play, onLeave }: TableProps) {
   const me = meId ? board.players[meId] ?? null : null;
+  const rootRef = useRef<HTMLDivElement>(null);
   const [tool, setTool] = useState<Tool>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
@@ -198,7 +241,10 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   const total = board.phase === 'build' ? (board.round === 1 ? TIMERS.firstBuild : TIMERS.build) : board.phase === 'battle' ? TIMERS.battle : TIMERS.results;
 
   return (
-    <div className={`dd sg sg--${board.phase}`}>
+    <div className={`dd sg sg--${board.phase}`} ref={rootRef}>
+      <p className="sg-rotate" aria-hidden="true">
+        <span>📱↻</span> turn your phone sideways to play in landscape
+      </p>
       <header className="dd-bar">
         <div className="dd-bar__title">
           <span className="dd-bar__eyebrow">akipoly: doomsday · siege</span>
@@ -222,7 +268,10 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
             </dd>
           </div>
         </dl>
-        <MuteButton />
+        <div className="sg-bar__tools">
+          <FullscreenButton target={rootRef} />
+          <MuteButton />
+        </div>
       </header>
       {board.deadline !== null && (
         <div className={`sg-clock ${secsLeft <= 5 ? 'sg-clock--urgent' : ''}`} aria-hidden="true">

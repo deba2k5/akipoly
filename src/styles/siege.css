@@ -2045,3 +2045,117 @@
   .sg .sg-pip { width: 42%; right: 8px; top: 8px; }
   .sg .sg-pip__label { font-size: 0.55rem; }
 }
+
+/* ================================================================== */
+/*  Phone play: landscape like a mobile game, and fullscreen.          */
+/* ================================================================== */
+
+.sg-bar__tools { display: flex; align-items: flex-start; gap: 8px; }
+.sg-fs { display: none; }
+@media (pointer: coarse) { .sg-fs { display: inline-flex; } }
+
+/* Portrait phones get a small nudge to turn sideways. */
+.sg-rotate { display: none; }
+@media (orientation: portrait) and (max-width: 620px) {
+  .sg-rotate {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 6px 10px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #ffe066, #e2a614);
+    color: #1a1206;
+    font-size: 0.75rem;
+    font-weight: 800;
+  }
+  .sg-rotate span { font-size: 1.1rem; display: inline-block; animation: sg-tilt 2.4s ease-in-out infinite; }
+}
+@keyframes sg-tilt { 0%, 35% { transform: rotate(0); } 55%, 90% { transform: rotate(-90deg); } 100% { transform: rotate(0); } }
+
+/* Fullscreen: the siege screen owns the whole display. */
+.dd.sg:fullscreen { overflow-y: auto; border-radius: 0; width: 100vw; height: 100vh; }
+.dd.sg:-webkit-full-screen { overflow-y: auto; border-radius: 0; width: 100vw; height: 100vh; }
+
+/* Short, wide screens: a phone on its side. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .dd.sg { --hud: 40px; padding: 6px 10px; gap: 6px; border-radius: 0; }
+  .sg .dd-bar { flex-wrap: nowrap; align-items: center; gap: 8px; min-height: var(--hud); }
+  .sg .dd-bar__eyebrow { display: none; }
+  .sg .dd-bar__title { min-width: 0; }
+  .sg .dd-bar__title h2 { font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 26vw; }
+  .sg .dd-bar__stats { flex-wrap: nowrap; gap: 6px; }
+  .sg .dd-bar__stats > div { min-width: 0; flex: none; display: flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 10px; box-shadow: 0 3px 0 #0c0d12, inset 0 0 0 2px rgba(245, 197, 66, 0.45); }
+  .sg .dd-bar__stats dt { font-size: 0.55rem; }
+  .sg .dd-bar__stats dd { font-size: 1.05rem; }
+  .sg .dd-mute { padding: 4px 8px; font-size: 0.62rem; }
+  .sg .sg-clock { height: 6px; margin: 0; }
+  .sg .dd-me-hint { display: none; }
+  .sg .dd-main { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .sg .sg-stage { gap: 6px; }
+
+  /* Build: base on the left, shop on the right, both one screen tall. */
+  .sg .sg-buildview { grid-template-columns: minmax(0, 1fr) minmax(230px, 280px); gap: 8px; }
+  .sg .sg-buildview > .sg-scene {
+    width: min(100%, calc((100dvh - 88px) * 16 / 9.4));
+    justify-self: center;
+  }
+  .sg .sg-buildview > .sg-panel {
+    max-height: calc(100dvh - 88px);
+    overflow-y: auto;
+    padding: 8px;
+    gap: 6px;
+  }
+  .sg .sg-purse strong { font-size: 1rem; }
+  .sg .sg-item { padding: 4px 5px; }
+
+  /* Battle: slim score strip, big field, troop deck down the right edge. */
+  .sg .sg-score { gap: 6px; }
+  .sg .sg-meter { padding: 2px 6px; grid-template-columns: 26px minmax(0, 1fr) auto; column-gap: 6px; border-radius: 10px; box-shadow: 0 3px 0 #0c0d12; }
+  .sg .sg-meter--them { grid-template-columns: auto minmax(0, 1fr) 26px; }
+  .sg .sg-meter__face { width: 26px; height: 26px; border-radius: 6px; }
+  .sg .sg-meter__pct { font-size: 1rem; }
+  .sg .sg-meter__time { display: none; }
+  .sg .sg-meter__label { font-size: 0.58rem; }
+  .sg .sg-meter__bar { height: 8px; }
+  .sg .sg-score__vs { font-size: 1rem; }
+
+  .sg .sg-arena { flex-direction: row; align-items: stretch; gap: 8px; }
+  .sg .sg-arena__main { flex: 1 1 auto; display: flex; justify-content: center; }
+  .sg .sg-arena__main > .sg-scene {
+    width: min(100%, calc((100dvh - 124px) * 16 / 9.4));
+  }
+  .sg .sg-pip { width: 34%; right: 6px; top: 6px; }
+  .sg .sg-pip__label { font-size: 0.5rem; }
+
+  .sg-panel.sg-panel--battle {
+    flex: 0 0 176px;
+    grid-template-columns: 1fr;
+    align-content: start;
+    gap: 6px;
+    padding: 8px;
+    max-height: calc(100dvh - 124px);
+    overflow-y: auto;
+  }
+  .sg-panel.sg-panel--battle .sg-hint { display: none; }
+  .sg-panel.sg-panel--battle .sg-deck { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding-top: 4px; }
+  .sg-panel.sg-panel--battle .sg-card { width: auto; padding: 6px 2px 4px; }
+  .sg-panel.sg-panel--battle .sg-card__art { height: 30px; }
+  .sg-panel.sg-panel--battle .sg-card__name { font-size: 0.5rem; }
+  .sg-panel.sg-panel--battle .sg-card__n { font-size: 0.7rem; }
+  .sg-panel.sg-panel--battle .sg-count { flex-direction: row; min-width: 0; }
+  .sg .sg-panel--battle .sg-count button + button { border-top: 0; border-left: 2px solid #0c0d12; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .sg .sg-buildview > .sg-panel > .sg-hint { display: none; }
+  .sg .sg-scene__tag { font-size: 0.6rem; padding: 2px 8px; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .sg-panel.sg-panel--battle { grid-auto-rows: min-content; }
+  .sg-panel.sg-panel--battle .sg-deck { gap: 6px; }
+  .sg-panel.sg-panel--battle .sg-card { padding: 4px 2px 3px; gap: 0; border-width: 2px; border-radius: 10px; box-shadow: 0 3px 0 var(--dd-ink); }
+  .sg-panel.sg-panel--battle .sg-card--on { transform: translateY(-2px); box-shadow: 0 4px 0 var(--dd-ink), 0 0 0 2px #fff, 0 0 12px 2px rgba(255, 210, 63, 0.8); }
+  .sg-panel.sg-panel--battle .sg-card__art, .sg-panel.sg-panel--battle .sg-card__icon svg { height: 24px; width: auto; }
+  .sg-panel.sg-panel--battle .sg-card__icon { font-size: 1rem; line-height: 1; }
+  .sg-panel.sg-panel--battle .sg-count button { padding: 4px; font-size: 0.65rem; }
+}
