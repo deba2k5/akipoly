@@ -1848,3 +1848,200 @@
   text-shadow: 0 2px 0 var(--dd-ink);
 }
 .sg-ready.dd-btn--ghost { background: #ddd; color: var(--dd-ink); text-shadow: none; }
+
+/* ================================================================== */
+/*  Game skin: the siege screen reads like a game HUD, not a web page. */
+/*  Dark stone panels with gold trim; light parchment cards on top.    */
+/* ================================================================== */
+
+.dd.sg {
+  --gold: #f5c542;
+  --gold-dk: #a8741a;
+  --stone: #2a2d3a;
+  --stone-2: #1c1e28;
+  --hud-text: #fdf3d8;
+  position: relative;
+  padding: 18px;
+  border-radius: 20px;
+  color: var(--hud-text);
+  background:
+    radial-gradient(1200px 500px at 50% -10%, rgba(245, 197, 66, 0.16), transparent 60%),
+    radial-gradient(900px 600px at 100% 100%, rgba(255, 80, 40, 0.10), transparent 60%),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.018) 0 2px, transparent 2px 14px),
+    linear-gradient(180deg, #232634 0%, #14151d 100%);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35), inset 0 0 0 2px rgba(245, 197, 66, 0.25);
+}
+.dd.sg.sg--battle {
+  background:
+    radial-gradient(1200px 500px at 50% -10%, rgba(255, 90, 50, 0.22), transparent 60%),
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.018) 0 2px, transparent 2px 14px),
+    linear-gradient(180deg, #2a1f26 0%, #131218 100%);
+}
+
+/* title */
+.sg .dd-bar__title h2 {
+  color: #fff;
+  text-shadow: 0 3px 0 #000, 0 0 18px rgba(245, 197, 66, 0.35);
+}
+.sg .dd-bar__eyebrow {
+  border-radius: 6px;
+  background: linear-gradient(180deg, var(--gold), var(--gold-dk));
+  color: #1a1206;
+}
+
+/* stat chips: round, phase timer, pot */
+.sg .dd-bar__stats > div {
+  border: 3px solid #0c0d12;
+  border-radius: 14px;
+  background: linear-gradient(180deg, #3a3e50 0%, var(--stone) 100%);
+  box-shadow: 0 4px 0 #0c0d12, inset 0 0 0 2px rgba(245, 197, 66, 0.45), inset 0 2px 0 rgba(255, 255, 255, 0.12);
+  color: var(--hud-text);
+}
+.sg .dd-bar__stats dd { color: #fff; text-shadow: 0 2px 0 #000; }
+.sg .dd-bar__stats dt { color: var(--gold); }
+.sg .dd-bar__stats .dd-bar__pot {
+  background: linear-gradient(180deg, #ffe066 0%, #e2a614 100%);
+  color: #1a1206;
+}
+.sg .dd-bar__stats .dd-bar__pot dt, .sg .dd-bar__stats .dd-bar__pot dd { color: #1a1206; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5); }
+.sg .sg-phase--build { background: linear-gradient(180deg, #7ee35a 0%, #2f9e2a 100%) !important; }
+.sg .sg-phase--battle { background: linear-gradient(180deg, #ff7a52 0%, #c8261a 100%) !important; }
+.sg .sg-phase--results { background: linear-gradient(180deg, #b79cff 0%, #6a46d6 100%) !important; }
+.sg .sg-phase dt, .sg .sg-phase dd { color: #fff !important; }
+
+.sg .dd-mute {
+  border-radius: 10px;
+  background: var(--stone);
+  color: var(--hud-text);
+  border-color: #0c0d12;
+}
+
+/* the round timer as a glowing fuse */
+.sg .sg-clock {
+  height: 10px;
+  border: 2px solid #0c0d12;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #0e0f15;
+}
+.sg .sg-clock i {
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2fbf3a, #8ef56b);
+  box-shadow: 0 0 12px rgba(142, 245, 107, 0.7);
+}
+.sg .sg-clock--urgent i { background: linear-gradient(90deg, #c8261a, #ff7a52); box-shadow: 0 0 12px rgba(255, 90, 50, 0.9); }
+
+/* stone panels */
+.sg .sg-panel,
+.sg .sg-rail,
+.sg .sg-meter {
+  border: 3px solid #0c0d12;
+  border-radius: 16px;
+  background: linear-gradient(180deg, #343849 0%, #23252f 100%);
+  box-shadow: 0 6px 0 #0c0d12, inset 0 0 0 2px rgba(245, 197, 66, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.08);
+  color: var(--hud-text);
+}
+.sg .sg-rail h3 { color: var(--gold); text-shadow: 0 2px 0 #000; }
+.sg .sg-hint, .sg .sg-fine, .sg .sg-log, .sg .dd-me-hint { color: var(--hud-text); }
+.sg .dd-me-hint { opacity: 0.8; }
+
+/* parchment cards sitting on the stone keep dark ink */
+.sg .sg-item, .sg .sg-card, .sg .sg-chip, .sg .sg-seat, .sg .sg-troop-row,
+.sg .sg-x, .sg .sg-results__card, .sg .sg-duel__side, .sg .sg-inspect, .sg .sg-warn {
+  color: var(--dd-ink);
+}
+.sg .sg-seat {
+  border-radius: 12px;
+  border-color: #0c0d12;
+  background: linear-gradient(180deg, #fffaf0, #efe5cc);
+}
+.sg .sg-seat--me { background: linear-gradient(180deg, #fff6c2, #ffd95a); }
+
+/* resource purse: gold, elixir-style income, army */
+.sg .sg-purse > div {
+  border: 2px solid #0c0d12;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #44495e, #2b2e3b);
+  color: var(--hud-text);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.1);
+}
+.sg .sg-purse > div:first-child { background: linear-gradient(180deg, #ffe066 0%, #e2a614 100%); color: #1a1206; }
+.sg .sg-purse > div:nth-child(2) strong { color: #d58cff; text-shadow: 0 2px 0 #000; }
+.sg .sg-purse > div:nth-child(3) strong { color: #7fd8ff; text-shadow: 0 2px 0 #000; }
+
+/* tabs and count toggles become pill switches */
+.sg .sg-tabs, .sg .sg-count {
+  border: 2px solid #0c0d12;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #14151d;
+}
+.sg .sg-tabs button, .sg .sg-count button {
+  background: transparent;
+  color: var(--hud-text);
+}
+.sg .sg-tabs button[aria-selected='true'], .sg .sg-tabs button[aria-pressed='true'],
+.sg .sg-tabs button.on, .sg .sg-count button.on {
+  background: linear-gradient(180deg, #ffe066 0%, #e2a614 100%);
+  color: #1a1206;
+}
+
+/* score meters glow */
+.sg .sg-meter__label { color: var(--hud-text); }
+.sg .sg-meter__pct { color: #fff; text-shadow: 0 2px 0 #000; }
+.sg .sg-meter__face { border-radius: 10px; border-color: #0c0d12; }
+.sg .sg-meter__bar {
+  height: 14px;
+  border: 2px solid #0c0d12;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #0e0f15;
+}
+.sg .sg-meter__bar i {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 60%, #fff), var(--c));
+  box-shadow: 0 0 10px var(--c);
+}
+.sg .sg-score__vs { color: var(--gold); text-shadow: 0 3px 0 #000; }
+
+.sg .sg-pip { border-radius: 12px; }
+.sg .sg-pip--empty { border-radius: 12px; background: rgba(0, 0, 0, 0.35); color: var(--hud-text); }
+
+@media (max-width: 620px) {
+  .dd.sg { padding: 10px; border-radius: 14px; }
+}
+
+/* Troop deck: one row of cards along the bottom, drop-size switch on the right. */
+.sg-panel.sg-panel--battle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px 14px;
+}
+.sg-panel.sg-panel--battle .sg-hint { grid-column: 1 / -1; text-align: left; }
+.sg-panel.sg-panel--battle .sg-deck {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 6px;
+}
+.sg-panel.sg-panel--battle .sg-card { width: 92px; flex: 0 0 auto; }
+.sg-panel.sg-panel--battle .sg-count { flex-direction: column; min-width: 104px; }
+.sg .sg-count button + button { border-left: 0; border-top: 2px solid #0c0d12; }
+@media (max-width: 620px) {
+  .sg-panel.sg-panel--battle { grid-template-columns: 1fr; }
+  .sg-panel.sg-panel--battle .sg-card { width: 74px; }
+  .sg-panel.sg-panel--battle .sg-count { flex-direction: row; }
+}
+
+/* Never let the HUD push past the screen edge on phones. */
+.dd.sg { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.sg .dd-main > * { min-width: 0; }
+.sg .dd-bar__stats { flex-wrap: wrap; }
+@media (max-width: 1100px) {
+  .sg .dd-main { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 620px) {
+  .sg .dd-bar__stats > div { min-width: 0; flex: 1 1 0; }
+  .sg .sg-pip { width: 42%; right: 8px; top: 8px; }
+  .sg .sg-pip__label { font-size: 0.55rem; }
+}
