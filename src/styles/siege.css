@@ -2575,3 +2575,32 @@ html:has(.dd.sg), body:has(.dd.sg) { overflow: hidden; }
   .dd.sg .sg-btnlabel { display: none; }
   .dd.sg .sg-scene--lg .sg-scene__tag { display: none; }
 }
+
+/* new shots: flak tracers and bursts, the prism beam, sky-mine rockets */
+.sg-tracer { stroke: #ffcf1a; stroke-width: 70; stroke-linecap: round; }
+.sg-flakpuff { fill: rgba(60, 60, 70, 0.7); stroke: #ffb020; stroke-width: 40; }
+.sg-beam-glow { stroke: rgba(224, 64, 251, 0.45); stroke-width: 260; stroke-linecap: round; }
+.sg-beam { stroke: #ffe0ff; stroke-width: 80; stroke-linecap: round; }
+.sg-impact--prism { fill: rgba(255, 79, 216, 0.6); stroke: #fff; stroke-width: 40; }
+.sg-impact--sky { fill: rgba(124, 77, 255, 0.55); stroke: #e0d4ff; stroke-width: 60; }
+.sg-skyrocket { stroke: #b388ff; stroke-width: 80; stroke-linecap: round; stroke-dasharray: 120 80; }
+.sg-splash--flak { fill: rgba(255, 176, 32, 0.25); }
+
+/* wasps flap and hover; their HP bar sits above them */
+.sg-art-wing { animation: sg-wing 90ms linear infinite alternate; }
+.sg-art-wing--b { animation-delay: 45ms; }
+@keyframes sg-wing { to { transform: scaleY(0.35); } }
+.sg-sprite--air .sg-unitshadow { opacity: 0.5; }
+.sg-sprite--air .sg-hp--unit { bottom: calc(var(--t) * 1.25); }
+.sg-sprite--wasp .sg-troopfig { width: calc(var(--t) * 1.4); }
+.sg-sprite--medic .sg-troopfig { width: calc(var(--t) * 1.05); }
+
+/* locked shop items (need a higher Omega Core) */
+.sg-item__lock {
+  grid-column: 2;
+  font-size: 0.62rem;
+  font-weight: 800;
+  color: #b23a2a;
+  text-transform: uppercase;
+}
+.sg-bar__tools .dd-btn { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; white-space: nowrap; }

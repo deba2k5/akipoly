@@ -10,9 +10,11 @@ import {
   EngineError,
   newGame,
   pairings,
+  placementError,
+  SIEGE_VERSION,
   type GameState,
 } from '../src/domain/engine.ts';
-import { compareRaids, createSim, resolveBattle, runTo, type Building } from '../src/domain/battle.ts';
+import { compareRaids, createSim, resolveBattle, runTo, step, type Building } from '../src/domain/battle.ts';
 import { BATTLE_TICKS, GAME_ROUNDS, START_CREDITS, TICK_MS, TIMERS, WIN_BONUS, canDrop } from '../src/shared/siege.ts';
 
 const T0 = 1_000_000;
@@ -50,7 +52,7 @@ test('a new siege: starter base, credits, a build phase on a timer', () => {
   assert.equal(a.credits, START_CREDITS);
   // Only the great hall stands at the start, in the middle of the field.
   assert.deepEqual(a.base, [{ id: 1, kind: 'core', level: 1, x: 12, y: 12 }]);
-  assert.equal(s.v, 2);
+  assert.equal(s.v, SIEGE_VERSION);
   assert.throws(() => newGame([{ id: 'a', name: 'A', hero: 'sun' }], T0), EngineError);
 });
 
@@ -275,4 +277,91 @@ test(`a match lasts ${GAME_ROUNDS} rounds; most crowns wins the pot`, () => {
   assert.equal(s.players.a!.placement, 1);
   assert.equal(s.players.b!.placement, 2);
   assert.ok(s.players.b!.credits > 0, 'income keeps flowing');
+});
+
+// ---------------------------------------------------------------- new troops and buildings
+
+const core = (): Building => ({ id: 1, kind: 'core', level: 1, x: 12, y: 12 });
+
+test('Sky Wasps fly over Barriers and ignore Pulse Cannons; Flak Batteries shoot them down', () => {
+  // The core is fully walled in: walkers must break a Barrier, fliers just go.
+  const walls: Building[] = [];
+  let id = 10;
+  for (let x = 11; x <= 16; x++) walls.push({ id: id++, kind: 'wall', level: 3, x, y: 11 }, { id: id++, kind: 'wall', level: 3, x, y: 16 });
+  for (let y = 12; y <= 15; y++) walls.push({ id: id++, kind: 'wall', level: 3, x: 11, y }, { id: id++, kind: 'wall', level: 3, x: 16, y });
+  const base = [core(), ...walls, { id: 2, kind: 'cannon' as const, level: 3, x: 18, y: 13 }];
+  const drops = [{ tick: 1, unit: 'wasp' as const, x: 4, y: 13, n: 2 }];
+  const sim = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops }), 120);
+  const wasps = sim.units.filter((u) => u.kind === 'wasp');
+  assert.ok(wasps.every((u) => u.alive && u.hp === u.maxHp), 'the cannon never fired at them');
+  assert.ok(sim.buildings.filter((b) => b.kind === 'wall').every((b) => b.alive), 'no Barrier was broken');
+  assert.ok(sim.buildings.find((b) => b.kind === 'core')!.hp < sim.buildings.find((b) => b.kind === 'core')!.maxHp, 'they reached the core');
+
+  const flakBase = [...base, { id: 3, kind: 'flak' as const, level: 3, x: 7, y: 13 }];
+  const shot = runTo(createSim({ base: flakBase, defenderHero: null, attackerHero: 'sun', drops }), 120);
+  assert.ok(shot.units.filter((u) => u.kind === 'wasp').some((u) => !u.alive), 'flak brings wasps down');
+
+  // …and flak ignores walkers.
+  const walkers = runTo(createSim({ base: flakBase, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'trooper', x: 4, y: 13, n: 1 }] }), 60);
+  assert.ok(!walkers.buildings.find((b) => b.kind === 'flak')!.target, 'flak never locks on to a trooper');
+});
+
+test('Sky Mines only go off under fliers; Spark Traps only under walkers', () => {
+  const base: Building[] = [core(), { id: 2, kind: 'airmine', level: 1, x: 8, y: 13 }, { id: 3, kind: 'trap', level: 1, x: 8, y: 14 }];
+  const air = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'wasp', x: 4, y: 13, n: 1 }] }), 80);
+  assert.equal(air.buildings.find((b) => b.kind === 'airmine')!.alive, false, 'sky mine went off');
+  assert.equal(air.buildings.find((b) => b.kind === 'trap')!.alive, true, 'spark trap stayed hidden');
+  const ground = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'titan', x: 4, y: 14, n: 1 }] }), 80);
+  assert.equal(ground.buildings.find((b) => b.kind === 'airmine')!.alive, true, 'sky mine ignores walkers');
+  assert.equal(ground.buildings.find((b) => b.kind === 'trap')!.alive, false, 'spark trap went off');
+});
+
+test('Field Medics never attack but keep troops alive; Looters go for mines first', () => {
+  const base: Building[] = [core(), { id: 2, kind: 'cannon', level: 1, x: 17, y: 13 }, { id: 3, kind: 'mine', level: 1, x: 20, y: 20 }];
+  const titan = [{ tick: 1, unit: 'titan' as const, x: 22, y: 13, n: 1 }];
+  const alone = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops: titan }), 200);
+  const healed = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [...titan, { tick: 1, unit: 'medic', x: 23, y: 13, n: 1 }] }), 200);
+  const hp = (s: typeof alone) => s.units.find((u) => u.kind === 'titan')!.hp;
+  assert.ok(hp(healed) > hp(alone), `healed titan ${hp(healed)} > ${hp(alone)}`);
+
+  const medicOnly = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'medic', x: 22, y: 13, n: 1 }] }));
+  assert.equal(medicOnly.destruction, 0, 'medics deal no damage');
+
+  const loot = createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'looter', x: 22, y: 13, n: 1 }] });
+  step(loot);
+  step(loot);
+  assert.equal(loot.units[0]!.target, 3, 'the looter heads for the mine, not the closer cannon');
+});
+
+test('Prism Beam burns hotter the longer it holds a target, and unlocks at core level 2', () => {
+  const base: Building[] = [core(), { id: 2, kind: 'prism', level: 1, x: 17, y: 13 }];
+  const sim = createSim({ base, defenderHero: null, attackerHero: 'sun', drops: [{ tick: 1, unit: 'titan', x: 21, y: 13, n: 1 }] });
+  const hits: number[] = [];
+  let last = -1;
+  for (let i = 0; i < 80; i++) {
+    step(sim);
+    const t = sim.units[0]!;
+    if (last >= 0 && t.hp < last) hits.push(last - t.hp);
+    last = t.hp;
+  }
+  assert.ok(hits.length >= 4, 'the beam fired');
+  assert.ok(hits[hits.length - 1]! > hits[0]!, `damage ramps: ${hits[0]} → ${hits[hits.length - 1]}`);
+
+  let s = game();
+  assert.equal(placementError(s.players.a!.base, 'prism', 4, 4), null);
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'prism', x: 4, y: 4 }, T0), EngineError, 'locked at core level 1');
+  s = act(s, 'a', { t: 'upgrade', id: 1 }, T0);
+  s = act(s, 'a', { t: 'place', kind: 'prism', x: 4, y: 4 }, T0);
+  assert.equal(s.players.a!.base.filter((b) => b.kind === 'prism').length, 1);
+});
+
+test('the new troops can be trained and dropped', () => {
+  let s = withHangar(withHangar(game(), 'a'), 'b');
+  s = act(s, 'a', { t: 'place', kind: 'hangar', x: 9, y: 19 }, T0);
+  for (const unit of ['looter', 'medic', 'wasp'] as const) s = act(s, 'a', { t: 'train', unit, n: 1 }, T0);
+  assert.equal(armySpace(s.players.a!.army), 1 + 3 + 4);
+  s = toBattle(s, T0);
+  for (const [i, unit] of (['looter', 'medic', 'wasp'] as const).entries()) s = act(s, 'a', { t: 'drop', unit, x: 0, y: 3 + i * 3, n: 1 }, T0 + 100);
+  const raid = s.raids.find((r) => r.attacker === 'a')!;
+  assert.equal(raid.drops.length, 3);
 });

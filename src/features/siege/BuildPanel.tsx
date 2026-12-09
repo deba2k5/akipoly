@@ -35,18 +35,21 @@ interface Props {
   play: (a: Action) => void;
 }
 
-const SHOP: BuildingKind[] = ['wall', 'cannon', 'lance', 'coil', 'mortar', 'trap', 'mine', 'hangar'];
+const SHOP: BuildingKind[] = ['wall', 'cannon', 'lance', 'coil', 'mortar', 'flak', 'prism', 'trap', 'airmine', 'mine', 'hangar'];
 
 export const cr = (n: number) => `₡${n.toLocaleString('en-US')}`;
 
 function statLine(kind: BuildingKind, level: number): string {
   const def = BUILDINGS[kind];
   const l = def.levels[level - 1]!;
-  const bits = kind === 'trap' ? [] : [`${l.hp} hp`];
+  const bits = def.trigger ? [] : [`${l.hp} hp`];
   if (l.damage) bits.push(`${l.damage} dmg`);
   if (l.damage && def.range) bits.push(`range ${(def.range / 1000).toFixed(0)}${def.minRange ? ` (blind < ${def.minRange / 1000})` : ''}`);
   if (def.trigger) bits.push('hidden, single use');
   if (def.splash) bits.push('splash');
+  if (def.hits === 'air') bits.push('air only');
+  if (def.hits === 'both' && !def.trigger) bits.push('hits air + ground');
+  if (def.ramp) bits.push('ramps up on one target');
   if (l.income) bits.push(`+${cr(l.income)}/round`);
   if (l.capacity) bits.push(`${l.capacity} army space`);
   return bits.join(' · ');
@@ -182,9 +185,13 @@ export default function BuildPanel({ board, me, tool, setTool, selected, setSele
                     <span className="sg-item__icon"><BuildingArt kind={kind} level={1} icon /></span>
                     <span className="sg-item__name">{def.name}</span>
                     <span className="sg-item__cost">{cr(cost)}</span>
-                    <span className="sg-item__count">
-                      {n}/{lim}
-                    </span>
+                    {lim === 0 ? (
+                      <span className="sg-item__lock">🔒 core lv {BUILDINGS[kind].limit.findIndex((x) => x > 0) + 1}</span>
+                    ) : (
+                      <span className="sg-item__count">
+                        {n}/{lim}
+                      </span>
+                    )}
                   </button>
                 </li>
               );

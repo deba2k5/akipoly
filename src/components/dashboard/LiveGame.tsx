@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { placementError, type Action, type GameState } from '../../../backend/src/domain/engine';
 import type { GameView, LobbyView } from '../../../backend/src/shared/protocol';
-import { BUILDINGS, HEROES, TIMERS, canDrop, type BuildingKind, type UnitKind } from '../../../backend/src/shared/siege';
+import { BUILDINGS, HEROES, TIMERS, TROOP_KINDS, canDrop, type BuildingKind, type UnitKind } from '../../../backend/src/shared/siege';
 import { useGameSocket } from '../../features/game/GameSocket';
 import Field3D, { type Ghost } from '../../features/siege/Field3D';
 import BuildPanel, { type Tool } from '../../features/siege/BuildPanel';
@@ -168,6 +168,11 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
     setShowResults(true);
     setFocus('raid');
     if (board.phase === 'battle') sfx.doom();
+    if (board.phase === 'results' && meId) {
+      const duel = board.duels.find((d) => d.a === meId || d.b === meId);
+      if (duel?.winner === meId) sfx.crown();
+      else if (duel?.winner) sfx.lose();
+    }
     else if (board.phase === 'build' && board.round > 1) sfx.coin();
   }, [board.phase, board.round]);
 
@@ -233,15 +238,25 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   };
 
   const onDropTile = async (x: number, y: number) => {
-    if (!myRaid || !pick || !canDrop(myRaid.base, x, y)) return;
+    if (!myRaid || !pick) return;
+    if (!canDrop(myRaid.base, x, y)) {
+      sfx.deny();
+      return;
+    }
     const unit = pick;
     const left = (unit === 'hero' ? (myRaid.heroReady ? 1 : 0) : myRaid.army[unit]) - (pending.current[unit] ?? 0);
-    if (left < 1) return;
+    if (left < 1) {
+      sfx.deny();
+      return;
+    }
     const n = unit === 'hero' ? 1 : Math.min(count, left);
     pending.current[unit] = (pending.current[unit] ?? 0) + n;
     if (unit === 'hero') setPick(null);
     try {
-      if (await play({ t: 'drop', unit, x, y, n })) sfx.drop();
+      if (await play({ t: 'drop', unit, x, y, n })) {
+        if (unit === 'hero') sfx.heroDrop();
+        else sfx.drop();
+      }
     } finally {
       // The board update that follows carries the new army count.
       window.setTimeout(() => {
@@ -250,21 +265,28 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
     }
   };
 
-  // Number keys pick troops: 1 hero, 2 trooper, 3 ranger, 4 ram, 5 titan.
+  // Number keys pick troops in deck order: 1 is the hero, then the troops.
   useEffect(() => {
     if (board.phase !== 'battle' || !myRaid) return;
-    const order: UnitKind[] = ['hero', 'trooper', 'ranger', 'ram', 'titan'];
+    const order: UnitKind[] = ['hero', ...TROOP_KINDS];
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const i = Number(e.key) - 1;
       if (i >= 0 && i < order.length) {
         setFocus('raid');
         setPick(order[i]!);
+        sfx.select();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [board.phase, !!myRaid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Clock ticks through the last ten seconds of building and battle.
+  const secsForTick = Math.ceil(msLeft / 1000);
+  useEffect(() => {
+    if ((board.phase === 'build' || board.phase === 'battle') && board.deadline !== null && secsForTick > 0 && secsForTick <= 10) sfx.tick(secsForTick <= 3);
+  }, [secsForTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const opponentName = (id: string) => (id === 'dread' ? "Baron Dread's outpost" : `${board.players[id]?.name ?? '?'}'s base`);
   const secsLeft = Math.ceil(msLeft / 1000);
@@ -416,6 +438,7 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
                         setPick={(u) => {
                           setFocus('raid');
                           setPick(u);
+                          if (u) sfx.select();
                         }}
                         count={count}
                         setCount={setCount}

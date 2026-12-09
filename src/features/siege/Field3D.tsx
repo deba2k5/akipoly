@@ -10,6 +10,7 @@ import {
   UNIT,
   dropMask,
   inBuildArea,
+  isTrap,
   type BuildingKind,
   type HeroId,
 } from '../../../backend/src/shared/siege';
@@ -35,8 +36,11 @@ const ART_SCALE: Record<BuildingKind, number> = {
   coil: 1.05,
   lance: 1.05,
   mortar: 1.08,
+  flak: 1.08,
+  prism: 1.05,
   wall: 1,
   trap: 1,
+  airmine: 1,
   hangar: 1,
 };
 
@@ -192,14 +196,15 @@ function BuildingSprite({
   const down = b.alive === false;
   if (hidden && !down) return null;
   const fresh = down && b.fellAt != null && tick - b.fellAt < 14;
-  const hurt = !down && b.kind !== 'trap' && b.hp !== undefined && b.maxHp !== undefined && b.hp < b.maxHp;
+  const trap = isTrap(b.kind);
+  const hurt = !down && !trap && b.hp !== undefined && b.maxHp !== undefined && b.hp < b.maxHp;
   const target = b.target != null && units ? units.get(b.target) : undefined;
   const aim = target ? aimAt(cx, cy, target.x, target.y) : DEFAULT_AIM;
   const firing = !!target && b.cooldown !== undefined && def.cooldown !== undefined && b.cooldown >= def.cooldown - 1;
   return (
     <div
-      className={`sg-sprite sg-sprite--bld ${onClick ? 'sg-sprite--click' : ''} ${b.kind === 'trap' ? 'sg-sprite--trap' : ''} ${struck ? 'sg-struck' : ''}`}
-      style={{ left: left(cx, cy), top: top(cx, cy), zIndex: b.kind === 'trap' || down ? 1 : depth(cx, cy), ['--s' as string]: def.size * ART_SCALE[b.kind] }}
+      className={`sg-sprite sg-sprite--bld ${onClick ? 'sg-sprite--click' : ''} ${trap ? 'sg-sprite--trap' : ''} ${struck ? 'sg-struck' : ''}`}
+      style={{ left: left(cx, cy), top: top(cx, cy), zIndex: trap || down ? 1 : depth(cx, cy), ['--s' as string]: def.size * ART_SCALE[b.kind] }}
       onClick={
         onClick
           ? (e) => {
@@ -234,8 +239,8 @@ function BuildingSprite({
           <b />
         </span>
       )}
-      {fresh && b.kind !== 'trap' && <span className="sg-boom" />}
-      {fresh && b.kind !== 'trap' && b.kind !== 'wall' && (
+      {fresh && !trap && <span className="sg-boom" />}
+      {fresh && !trap && b.kind !== 'wall' && (
         <span className="sg-debris" aria-hidden="true">
           <i />
           <i />
@@ -261,7 +266,7 @@ function UnitSprite({ u, hero }: { u: SimUnit; hero: HeroId | null }) {
   }
   const walking = !u.hit && (u.px !== u.x || u.py !== u.y);
   return (
-    <div className={`sg-sprite sg-sprite--unit sg-sprite--${u.kind} ${walking ? 'sg-walking' : ''}`} style={style}>
+    <div className={`sg-sprite sg-sprite--unit sg-sprite--${u.kind} ${walking ? 'sg-walking' : ''} ${u.air ? 'sg-sprite--air' : ''}`} style={style}>
       <span className="sg-dust" />
       <span className="sg-spawn">
         <span className="sg-unitshadow" />
@@ -318,15 +323,50 @@ function quad(a: [number, number], c: [number, number], b: [number, number], t: 
   return [u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]];
 }
 
+/** How high a flier is drawn above its ground spot, in shot-space units. */
+const AIR_LIFT = 1100;
+
 function ShotMark({ s, age }: { s: Shot & { key: string }; age: number }) {
   const lift = s.by === 'unit' || s.by === 'guard' ? 500 : (MUZZLE[s.by as BuildingKind] ?? 0) * 20 * 2;
   const [fx, fy0] = proj(s.fromX, s.fromY);
   const from: [number, number] = [fx, fy0 - lift];
-  const to = proj(s.toX, s.toY);
+  const [tx, ty0] = proj(s.toX, s.toY);
+  const to: [number, number] = [tx, ty0 - (s.air && s.by !== 'airmine' ? AIR_LIFT : 0)];
   const t = Math.min(1, (age + 1) / 3);
   const splash = s.splash > 0 && age >= 2 && (
     <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.414} ry={s.splash * 0.707} className={`sg-splash sg-splash--${s.by}`} />
   );
+  if (s.by === 'airmine') {
+    return (
+      <g className="sg-shot sg-shot--airmine">
+        <line x1={to[0]} y1={to[1]} x2={to[0]} y2={to[1] - AIR_LIFT * t} className="sg-skyrocket" />
+        <circle cx={to[0]} cy={to[1] - AIR_LIFT * t} r={300 + 600 * t} className="sg-impact sg-impact--sky" />
+      </g>
+    );
+  }
+  if (s.by === 'flak') {
+    const t0 = Math.max(0, t - 0.4);
+    return (
+      <g className="sg-shot sg-shot--flak">
+        <line x1={from[0] + (to[0] - from[0]) * t0} y1={from[1] + (to[1] - from[1]) * t0} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-tracer" />
+        {age >= 1 &&
+          [
+            [0, 0],
+            [-380, -160],
+            [340, 120],
+          ].map(([dx, dy], i) => <circle key={i} cx={to[0] + dx!} cy={to[1] + dy!} r={260 + 160 * age} className="sg-flakpuff" />)}
+      </g>
+    );
+  }
+  if (s.by === 'prism') {
+    return (
+      <g className="sg-shot sg-shot--prism">
+        <line x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} className="sg-beam-glow" />
+        <line x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} className="sg-beam" />
+        <circle cx={to[0]} cy={to[1]} r={260} className="sg-impact sg-impact--prism" />
+      </g>
+    );
+  }
   if (s.by === 'trap') {
     return (
       <g className="sg-shot sg-shot--trap">
@@ -432,7 +472,7 @@ function Field3D({
   let lastFall = -99;
   if (frame) {
     for (const u of frame.sim.units) if (u.alive && u.hit) struck.add(u.blocker ?? u.target ?? -1);
-    for (const b of frame.sim.buildings) if (!b.alive && b.fellAt != null && b.kind !== 'wall' && b.kind !== 'trap') lastFall = Math.max(lastFall, b.fellAt);
+    for (const b of frame.sim.buildings) if (!b.alive && b.fellAt != null && b.kind !== 'wall' && !isTrap(b.kind)) lastFall = Math.max(lastFall, b.fellAt);
   }
   const quake = coreFellAt != null && tick - coreFellAt < 7;
   const shake = !quake && tick - lastFall < 3;
@@ -659,7 +699,7 @@ function Field3D({
               tick={tick}
               units={units}
               selected={selectedId === b.id}
-              hidden={b.kind === 'trap' && !revealTraps}
+              hidden={isTrap(b.kind) && !revealTraps}
               struck={struck.has(b.id)}
               onClick={onBuilding && mode === 'edit' ? () => onBuilding(b.id) : undefined}
             />

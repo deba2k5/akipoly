@@ -51,7 +51,7 @@ const fail = (message: string): never => {
 export const DREAD = 'dread';
 
 /** Bumped when the field or rules change shape; older live games are wound up. */
-export const SIEGE_VERSION = 2;
+export const SIEGE_VERSION = 3;
 
 // ---------------------------------------------------------------- state
 
@@ -142,7 +142,7 @@ export type Action =
 // ---------------------------------------------------------------- helpers
 
 const clone = <T>(v: T): T => structuredClone(v);
-const emptyArmy = (): Army => ({ trooper: 0, ranger: 0, ram: 0, titan: 0 });
+const emptyArmy = (): Army => Object.fromEntries(TROOP_KINDS.map((k) => [k, 0])) as Army;
 
 function log(s: GameState, kind: LogKind, text: string) {
   s.logSeq += 1;
@@ -242,6 +242,8 @@ export function dreadBase(round: number): Building[] {
   if (round >= 3) add('coil', 13, 8);
   if (round >= 3) add('lance', 18, 9);
   if (round >= 4) add('mortar', 8, 17);
+  if (round >= 3) add('flak', 8, 8);
+  if (round >= 5) add('prism', 18, 18);
   add('mine', 5, 5, 1);
   add('mine', 21, 21, 1);
   add('mine', 21, 5, 1);
@@ -249,6 +251,7 @@ export function dreadBase(round: number): Building[] {
   // A Barrier ring hugging the core, a level behind the rest.
   ring(add, 11, 11, 16, 16, Math.max(1, lvl - 1));
   if (round >= 2) add('trap', 14, 21, 1);
+  if (round >= 3) add('airmine', 10, 18, 1);
   return base;
 }
 

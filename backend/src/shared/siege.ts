@@ -63,7 +63,7 @@ export const inBuildArea = (x: number, y: number) =>
 export function canDrop(base: readonly { kind: BuildingKind; x: number; y: number }[], x: number, y: number): boolean {
   if (!inField(x, y)) return false;
   for (const b of base) {
-    if (b.kind === 'trap') continue;
+    if (isTrap(b.kind)) continue;
     const s = BUILDINGS[b.kind].size;
     if (x >= b.x - 1 && x <= b.x + s && y >= b.y - 1 && y <= b.y + s) return false;
   }
@@ -74,7 +74,7 @@ export function canDrop(base: readonly { kind: BuildingKind; x: number; y: numbe
 export function dropMask(base: readonly { kind: BuildingKind; x: number; y: number }[]): Uint8Array {
   const m = new Uint8Array(GRID * GRID).fill(1);
   for (const b of base) {
-    if (b.kind === 'trap') continue;
+    if (isTrap(b.kind)) continue;
     const s = BUILDINGS[b.kind].size;
     for (let y = b.y - 1; y <= b.y + s; y++) for (let x = b.x - 1; x <= b.x + s; x++) if (inField(x, y)) m[y * GRID + x] = 0;
   }
@@ -163,7 +163,19 @@ export const heroArt = (id: HeroId, view: HeroView = 'three_quarter') => `/heroe
 
 // ---------------------------------------------------------------- buildings
 
-export type BuildingKind = 'core' | 'mine' | 'cannon' | 'coil' | 'lance' | 'mortar' | 'wall' | 'trap' | 'hangar';
+export type BuildingKind =
+  | 'core'
+  | 'mine'
+  | 'cannon'
+  | 'coil'
+  | 'lance'
+  | 'mortar'
+  | 'flak'
+  | 'prism'
+  | 'wall'
+  | 'trap'
+  | 'airmine'
+  | 'hangar';
 export const MAX_LEVEL = 3;
 
 export interface BuildingLevel {
@@ -196,6 +208,11 @@ export interface BuildingDef {
   minRange?: number;
   /** Traps: hidden from raiders, go off when a troop comes this close (milli-tiles). */
   trigger?: number;
+  /** What it can shoot (or what sets a trap off). Defaults to ground troops only. */
+  hits?: 'ground' | 'air' | 'both';
+  /** Prism Beam: each hit on the same target adds this share of base damage, up to `rampMax`× (percent). */
+  ramp?: number;
+  rampMax?: number;
   /** How many the Omega Core allows at core level 1, 2, 3. */
   limit: [number, number, number];
 }
@@ -222,16 +239,16 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
   coil: {
     kind: 'coil', name: 'Arc Coil', size: 2, color: '#4FC3D9', icon: 'ϟ',
-    blurb: 'Short-range lightning that hits every troop nearby.',
+    blurb: 'Short-range lightning that hits every troop nearby, flying or not.',
     levels: [{ cost: 380, hp: 850, damage: 30 }, { cost: 620, hp: 1150, damage: 46 }, { cost: 900, hp: 1500, damage: 64 }],
-    range: 4500, cooldown: 12, splash: 1500,
+    range: 4500, cooldown: 12, splash: 1500, hits: 'both',
     limit: [1, 2, 3],
   },
   lance: {
     kind: 'lance', name: 'Sky Lance', size: 2, color: '#2B3A8C', icon: '➶',
-    blurb: 'A crossbow tower: slow, huge hits from across the base.',
+    blurb: 'A crossbow tower: slow, huge hits from across the base. Shoots fliers too.',
     levels: [{ cost: 340, hp: 800, damage: 110 }, { cost: 580, hp: 1080, damage: 160 }, { cost: 880, hp: 1420, damage: 220 }],
-    range: 10_000, cooldown: 22,
+    range: 10_000, cooldown: 22, hits: 'both',
     limit: [2, 2, 3],
   },
   mortar: {
@@ -240,6 +257,20 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     levels: [{ cost: 450, hp: 900, damage: 42 }, { cost: 700, hp: 1200, damage: 60 }, { cost: 1000, hp: 1550, damage: 82 }],
     range: 12_000, minRange: 3500, cooldown: 30, splash: 1700,
     limit: [1, 1, 2],
+  },
+  flak: {
+    kind: 'flak', name: 'Flak Battery', size: 2, color: '#E0A82E', icon: '✺',
+    blurb: 'Anti-air guns: shreds flying troops in bursts. Cannot hit ground troops.',
+    levels: [{ cost: 400, hp: 800, damage: 65 }, { cost: 650, hp: 1100, damage: 95 }, { cost: 950, hp: 1450, damage: 135 }],
+    range: 9000, cooldown: 10, splash: 1000, hits: 'air',
+    limit: [1, 2, 2],
+  },
+  prism: {
+    kind: 'prism', name: 'Prism Beam', size: 2, color: '#E040FB', icon: '◈',
+    blurb: 'A crystal laser that burns hotter the longer it holds one target. Unlocks at Omega Core level 2.',
+    levels: [{ cost: 800, hp: 1100, damage: 10 }, { cost: 1100, hp: 1400, damage: 14 }, { cost: 1500, hp: 1800, damage: 19 }],
+    range: 6000, cooldown: 3, hits: 'both', ramp: 40, rampMax: 500,
+    limit: [0, 1, 2],
   },
   wall: {
     kind: 'wall', name: 'Barrier', size: 1, color: '#8A8A8A', icon: '▦',
@@ -254,6 +285,13 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
     splash: 1600, trigger: 1100,
     limit: [4, 6, 8],
   },
+  airmine: {
+    kind: 'airmine', name: 'Sky Mine', size: 1, color: '#7C4DFF', icon: '✦',
+    blurb: 'Hidden from raiders. Blows a flying troop out of the sky, once.',
+    levels: [{ cost: 90, hp: 1, damage: 380 }, { cost: 160, hp: 1, damage: 540 }, { cost: 260, hp: 1, damage: 720 }],
+    splash: 700, trigger: 1600, hits: 'air',
+    limit: [2, 3, 4],
+  },
   hangar: {
     kind: 'hangar', name: 'Hangar', size: 3, color: '#00C853', icon: '⌂',
     blurb: 'Barracks for your army. More hangars, bigger raids.',
@@ -262,15 +300,23 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   },
 };
 export const BUILDING_KINDS = Object.keys(BUILDINGS) as BuildingKind[];
-export const DEFENSES: readonly BuildingKind[] = ['cannon', 'coil', 'lance', 'mortar'];
+export const DEFENSES: readonly BuildingKind[] = ['cannon', 'coil', 'lance', 'mortar', 'flak', 'prism'];
+/** Hidden, single-use: they don't block drops and only their owner sees them. */
+export const TRAPS: readonly BuildingKind[] = ['trap', 'airmine'];
+export const isTrap = (k: BuildingKind) => TRAPS.includes(k);
 /** Buildings that don't count toward destruction. */
-export const UNCOUNTED: readonly BuildingKind[] = ['wall', 'trap'];
+export const UNCOUNTED: readonly BuildingKind[] = ['wall', 'trap', 'airmine'];
+/** Whether a defense or trap of this kind can hit a troop that flies (or not). */
+export const canHit = (k: BuildingKind, flying: boolean) => {
+  const h = BUILDINGS[k].hits ?? 'ground';
+  return h === 'both' || (h === 'air') === flying;
+};
 export const counts = (k: BuildingKind) => !UNCOUNTED.includes(k);
 export const isDefense = (k: BuildingKind) => DEFENSES.includes(k);
 
 // ---------------------------------------------------------------- troops
 
-export type TroopKind = 'trooper' | 'ranger' | 'ram' | 'titan';
+export type TroopKind = 'trooper' | 'ranger' | 'looter' | 'ram' | 'medic' | 'wasp' | 'titan';
 export type UnitKind = TroopKind | 'hero';
 
 export interface UnitDef {
@@ -289,11 +335,20 @@ export interface UnitDef {
   range: number;
   /** Milli-tiles per tick. */
   speed: number;
-  /** What it walks to first. */
-  prefers: 'any' | 'defense' | 'wall';
+  /** What it walks to first ('troops': stays with the army). */
+  prefers: 'any' | 'defense' | 'wall' | 'mine' | 'troops';
   /** Damage multiplier against Barriers. */
   wallX: number;
+  /** Damage multiplier against Quantum Mines. */
+  mineX?: number;
+  /** Flies: over Barriers, out of reach of ground-only defenses. */
+  air?: boolean;
+  /** HP restored each second to troops within HEAL_RADIUS. */
+  heal?: number;
 }
+
+/** Reach of healing (Field Medic, Mending Sigil), milli-tiles. */
+export const HEAL_RADIUS = 2500;
 
 export const UNITS: Record<UnitKind, UnitDef> = {
   trooper: {
@@ -304,9 +359,21 @@ export const UNITS: Record<UnitKind, UnitDef> = {
     kind: 'ranger', name: 'Ranger', icon: '➹', blurb: 'Fragile, fires from behind the line.',
     cost: 30, space: 1, hp: 75, damage: 14, cooldown: 10, range: 3500, speed: 125, prefers: 'any', wallX: 1,
   },
+  looter: {
+    kind: 'looter', name: 'Looter', icon: '₡', blurb: 'Fast and greedy: runs for Quantum Mines and wrecks them at double damage.',
+    cost: 25, space: 1, hp: 95, damage: 18, cooldown: 9, range: 500, speed: 175, prefers: 'mine', wallX: 1, mineX: 2,
+  },
   ram: {
     kind: 'ram', name: 'Ram Drone', icon: '✹', blurb: 'Rushes the nearest Barrier and blows a hole in it.',
     cost: 50, space: 2, hp: 70, damage: 80, cooldown: 1, range: 500, speed: 210, prefers: 'wall', wallX: 12,
+  },
+  medic: {
+    kind: 'medic', name: 'Field Medic', icon: '✚', blurb: 'Never attacks. Follows your army and heals every troop around it.',
+    cost: 70, space: 3, hp: 220, damage: 0, cooldown: 10, range: 1200, speed: 115, prefers: 'troops', wallX: 1, heal: 28,
+  },
+  wasp: {
+    kind: 'wasp', name: 'Sky Wasp', icon: '✈', blurb: 'Flies over Barriers. Cannons, Mortars and Spark Traps cannot touch it.',
+    cost: 90, space: 4, hp: 300, damage: 32, cooldown: 10, range: 1000, speed: 145, prefers: 'any', wallX: 1, air: true,
   },
   titan: {
     kind: 'titan', name: 'Siege Titan', icon: '⛨', blurb: 'Huge armour, walks straight to the defenses.',
@@ -317,7 +384,7 @@ export const UNITS: Record<UnitKind, UnitDef> = {
     cost: 0, space: 0, hp: 1800, damage: 75, cooldown: 10, range: 800, speed: 110, prefers: 'any', wallX: 1,
   },
 };
-export const TROOP_KINDS: TroopKind[] = ['trooper', 'ranger', 'ram', 'titan'];
+export const TROOP_KINDS: TroopKind[] = ['trooper', 'ranger', 'looter', 'ram', 'medic', 'wasp', 'titan'];
 /** Troops a player may drop on one tile in one tap. */
 export const MAX_DROP = 5;
 
