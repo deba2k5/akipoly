@@ -8,6 +8,7 @@ import { startScheduler, stopScheduler } from './scheduler/ticker.js';
 import { startTreasuryWorker, stopTreasuryWorker } from './services/treasuryWorker.js';
 import { checkVrfSetup, roundsAddress } from './chain/vrf.js';
 import { attachWebSocket } from './ws/server.js';
+import { handleCardRoute } from './services/waitlistCards.js';
 
 async function main() {
   const pending = await pendingMigrations().catch((err) => {
@@ -24,6 +25,7 @@ async function main() {
       res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(body));
     };
+    if (await handleCardRoute(req, res)) return;
     if (req.url === '/health') {
       // Held VRF draws need an operator (see vrf_jobs.last_error).
       const vrfHeld = await pool
