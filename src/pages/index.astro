@@ -1,153 +1,227 @@
 ---
-import '../styles/global.css';
-import '../styles/home-fx.css';
-import '../styles/mobile.css';
-import WaitlistForm from '../components/WaitlistForm.astro';
-import CookieBanner from '../components/CookieBanner.astro';
-import Waterwave from '../components/Waterwave.astro';
+import '../styles/raidhold.css';
+import Head from '../components/rh/Head.astro';
+import Nav from '../components/rh/Nav.astro';
+import Footer from '../components/rh/Footer.astro';
+import ArcGlyph from '../components/rh/ArcGlyph.astro';
+import WaitlistClaim from '../features/brand/WaitlistClaim';
+import { BuildingArt, TroopArt } from '../features/siege/art';
+import { BUILDINGS, TROOP_KINDS, UNITS, type BuildingKind } from '../../backend/src/shared/siege';
 
-const year = new Date().getFullYear();
+const DEFENSE_BLURB: Partial<Record<BuildingKind, string>> = {
+  cannon: 'Steady ground damage. The backbone of any hold.',
+  lance: 'Long-range bolts that hit ground and air.',
+  coil: 'Chains lightning into whatever comes close.',
+  mortar: 'Lobs splash shells: deadly to crowds, blind up close.',
+  flak: 'Shreds anything flying. Air only.',
+  prism: 'A beam that gets stronger the longer it holds a target.',
+  frost: 'Ice shards that splash and slow raiders to a crawl.',
+  flame: 'Short-range fire that roasts packed ground troops.',
+  aegis: 'A dome that shields every building around it.',
+  trap: 'Hidden. Blows up under the first ground troop.',
+  airmine: 'Hidden. Rockets the first flyer that passes.',
+  wall: 'Barriers funnel attackers into your guns.',
+  mine: 'Earns credits every round. Looters love them.',
+  hangar: 'Houses your army. More hangars, bigger raids.',
+};
+const DEFENSES: BuildingKind[] = ['cannon', 'lance', 'coil', 'mortar', 'flak', 'prism', 'frost', 'flame', 'aegis', 'trap', 'airmine', 'wall', 'mine', 'hangar'];
+const blurb = (s: string) => s.split(/(?<=\.)\s/)[0];
+const tag = (k: BuildingKind) =>
+  k === 'mine' || k === 'hangar' ? 'economy' : k === 'wall' ? 'wall' : k === 'aegis' ? 'support' : BUILDINGS[k].trigger ? 'trap' : BUILDINGS[k].hits === 'air' ? 'anti-air' : 'defense';
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" class="rh">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta
-      name="description"
-      content="Akipoly: Roll. Trade. Own the Arc. The property-trading board game, reimagined as a bold, playful arcade GameFi on Arc. Join the waitlist."
+    <Head
+      title="RAIDHOLD: Build your hold. Raid theirs."
+      description="A live multiplayer base-building raid game. Build a fortress on the clock, raid your rival while they raid you, and take the USDC pot. Built on Arc."
     />
-    <meta name="theme-color" content="#FFF500" />
-    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16.png" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
-    <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48.png" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Jersey+25&family=Bricolage+Grotesque:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
-    <title>Akipoly — Roll. Trade. Own the Arc.</title>
-    <script is:inline>
-      try {
-        if (sessionStorage.getItem('akipoly:wave-nav') === '1') {
-          document.documentElement.classList.add('wave-pending');
-        }
-      } catch {
-        /* private mode */
-      }
-    </script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <a class="page__help" href="/docs" aria-label="What is Akipoly? Read the explainer">?</a>
-    <a class="page__dash" href="/play" aria-label="Open the Akipoly minigame">
-      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-        <rect x="2" y="2" width="5" height="5" rx="1" fill="currentColor" />
-        <rect x="9" y="2" width="5" height="5" rx="1" fill="currentColor" />
-        <rect x="2" y="9" width="5" height="5" rx="1" fill="currentColor" />
-        <rect x="9" y="9" width="5" height="5" rx="1" fill="currentColor" />
-      </svg>
-      play
-    </a>
-    <main id="main" class="page home">
-      <!-- decorative sparkles -->
-      <svg class="page__spark page__spark--tl twinkle twinkle--1" width="54" height="54" viewBox="0 0 72 72" aria-hidden="true">
-        <polygon points="36,2 41.5,26.5 66,32 41.5,37.5 36,62 30.5,37.5 6,32 30.5,26.5" fill="#FF80B5" stroke="#171717" stroke-width="4" stroke-linejoin="round" />
-      </svg>
-      <svg class="page__spark page__spark--tr twinkle twinkle--2" width="44" height="44" viewBox="0 0 72 72" aria-hidden="true">
-        <polygon points="36,2 41.5,26.5 66,32 41.5,37.5 36,62 30.5,37.5 6,32 30.5,26.5" fill="#9DB7FB" stroke="#171717" stroke-width="4" stroke-linejoin="round" />
-      </svg>
-      <svg class="page__spark page__spark--bl twinkle twinkle--3" width="40" height="40" viewBox="0 0 72 72" aria-hidden="true">
-        <polygon points="36,2 41.5,26.5 66,32 41.5,37.5 36,62 30.5,37.5 6,32 30.5,26.5" fill="#B8F28B" stroke="#171717" stroke-width="4" stroke-linejoin="round" />
-      </svg>
-      <svg class="page__spark page__spark--br twinkle twinkle--4" width="36" height="36" viewBox="0 0 72 72" aria-hidden="true">
-        <polygon points="36,2 41.5,26.5 66,32 41.5,37.5 36,62 30.5,37.5 6,32 30.5,26.5" fill="#A78BFA" stroke="#171717" stroke-width="4" stroke-linejoin="round" />
-      </svg>
-
-      <section class="home__hero">
-        <div class="home__copy">
-          <p class="page__tag home__headline">
-            Roll. Trade. <span class="page__hl">Own the Arc.</span>
-          </p>
-          <p class="home__sub">
-            The classic property-trading game, rebuilt as a loud, fast,
-            arcade-bright board on Arc. Grab a spot on the waitlist and be first
-            to the dice.
-          </p>
-
-          <div class="page__form home__card" id="waitlist">
-            <WaitlistForm />
+    <Nav home />
+    <main id="main">
+      <section class="rh-hero">
+        <div class="rh-wrap rh-hero__in">
+          <div>
+            <span class="rh-pill"><i aria-hidden="true"></i> Season 1 · Arc testnet</span>
+            <h1><span class="rh-word">RAIDHOLD</span></h1>
+            <p class="rh-tagline">Build your hold. <em>Raid theirs.</em> Take the pot.</p>
+            <p class="rh-lede">
+              A live multiplayer base-building raid game. Build a fortress against the clock, then <b>raid your rival while
+              they raid you</b>. Five rounds, one USDC pot, <b>built on Arc</b>.
+            </p>
+            <div class="rh-cta">
+              <a class="rh-btn rh-btn--gold rh-btn--lg" href="/play">⚔ Play now</a>
+              <a class="rh-btn rh-btn--x rh-btn--lg" href="#waitlist">🎟 Claim your number</a>
+            </div>
+            <ul class="rh-chips" aria-label="At a glance">
+              <li><b>2–6</b>players</li>
+              <li><b>5</b>rounds</li>
+              <li><b>45s</b>live raids</li>
+              <li><b>10</b>troops · <b>15</b> buildings</li>
+            </ul>
           </div>
-        </div>
-
-        <div class="home__art">
-          <div class="home__sunburst" aria-hidden="true"></div>
-          <svg class="home__ring" viewBox="0 0 200 200" aria-hidden="true" focusable="false">
-            <defs>
-              <path id="home-ring-path" d="M100,100 m-91,0 a91,91 0 1,1 182,0 a91,91 0 1,1 -182,0" />
-            </defs>
-            <text font-size="13" fill="#171717" textLength="568" lengthAdjust="spacing">
-              <textPath href="#home-ring-path">ROLL • TRADE • OWN • ROLL • TRADE • OWN • ROLL • TRADE • OWN •</textPath>
-            </text>
-          </svg>
-          <h1 class="home__brand">
-            <img
-              class="page__logo"
-              src="/icons/akipoly-wordmark@1000.png"
-              width="1000"
-              height="798"
-              alt="Akipoly"
-            />
-          </h1>
+          <div class="rh-screen">
+            <span class="rh-screen__tag">▶ 30s trailer</span>
+            <video id="trailer" src="/media/raidhold-trailer.mp4" poster="/media/raidhold-trailer.jpg" autoplay muted loop playsinline preload="metadata"></video>
+            <button type="button" class="rh-screen__sound" id="trailer-sound" aria-pressed="false">🔇 Sound off</button>
+          </div>
         </div>
       </section>
 
-      <ul class="home__steps" aria-label="How Akipoly plays">
-        <li class="home__step home__step--roll">
-          <span class="home__step-num" aria-hidden="true">1</span>
-          <h2>Roll</h2>
-          <p>The dice decide your move. Luck gets the first word.</p>
-        </li>
-        <li class="home__step home__step--trade">
-          <span class="home__step-num" aria-hidden="true">2</span>
-          <h2>Trade</h2>
-          <p>Swap, bargain and bluff your way to the best spots.</p>
-        </li>
-        <li class="home__step home__step--own">
-          <span class="home__step-num" aria-hidden="true">3</span>
-          <h2>Own</h2>
-          <p>Stack the board and walk away the boss.</p>
-        </li>
-      </ul>
+      <section class="rh-sec" id="how">
+        <div class="rh-wrap">
+          <p class="rh-kicker">How to play</p>
+          <h2 class="rh-h2">Three phases. <span>Every round.</span></h2>
+          <p class="rh-sub">Everyone builds at the same time, then everyone raids at the same time. No waiting for turns: every second counts.</p>
+          <ol class="rh-steps">
+            <li class="rh-step rh-reveal">
+              <span class="rh-step__n">1</span>
+              <div class="rh-step__art"><BuildingArt kind="frost" level={2} /></div>
+              <h3>Build <small>45s</small></h3>
+              <p>Spend credits on defenses, walls, mines and hangars. Train troops for your next raid. Guard your <b>Omega Core</b>: if it falls, you lose the duel.</p>
+            </li>
+            <li class="rh-step rh-reveal">
+              <span class="rh-step__n">2</span>
+              <div class="rh-step__art"><TroopArt kind="bulwark" /></div>
+              <h3>Raid <small>45s</small></h3>
+              <p>Pick a troop, tap anywhere outside the enemy base to deploy, hold to pour them in. You raid your rival while they raid yours: live, at the same time.</p>
+            </li>
+            <li class="rh-step rh-reveal">
+              <span class="rh-step__n">3</span>
+              <div class="rh-step__art"><BuildingArt kind="core" level={3} /></div>
+              <h3>Win the crown</h3>
+              <p>Destroy more of their base than they destroy of yours, or flatten their Omega Core, to take the crown and loot. Most crowns after 5 rounds takes the pot.</p>
+            </li>
+          </ol>
+        </div>
+      </section>
 
-      <p class="page__legal">
-        © {year} akipoly. all rights reserved.<br />
-      </p>
-    </main>
-    <div class="home__ticker" aria-hidden="true">
-      <div class="home__ticker-track">
-        {Array.from({ length: 2 }).map(() => (
-          <div class="home__ticker-group">
-            <span>Roll</span><i>✦</i><span>Trade</span><i>✦</i><span>Own</span><i>✦</i><span>Akipoly</span><i>✦</i><span>Built on Arc</span><i>✦</i>
-            <span>Roll</span><i>✦</i><span>Trade</span><i>✦</i><span>Own</span><i>✦</i><span>Akipoly</span><i>✦</i><span>Built on Arc</span><i>✦</i>
+      <section class="rh-sec rh-sec--band" id="rules">
+        <div class="rh-wrap">
+          <p class="rh-kicker">Game rules</p>
+          <h2 class="rh-h2">Everything you need <span>to win.</span></h2>
+          <p class="rh-sub">Short rules, deep game. Here is exactly how a match plays out.</p>
+          <ol class="rh-rules">
+            <li class="rh-rule rh-reveal"><span class="rh-rule__icon">🏰</span><div><h3>Rooms</h3><p>2 to 6 players. Create a room, set the buy-in and share the code, or join an open room.</p></div></li>
+            <li class="rh-rule rh-reveal"><span class="rh-rule__icon">💵</span><div><h3>Buy-in</h3><p>Everyone pays the room's buy-in in USDC to ready up. The match starts when every seated player is ready. Pick your hero: they join every raid for free.</p></div></li>
+            <li class="rh-rule rh-reveal"><span class="rh-rule__icon">⏱</span><div><h3>Rounds</h3><p>5 rounds. Each one is a build phase (75s in round 1, then 45s), a 45-second raid, then results.</p></div></li>
+            <li class="rh-rule rh-reveal"><span class="rh-rule__icon">⚔️</span><div><h3>Duels</h3><p>Each round you are paired with a rival: you raid their base while they raid yours. An odd player out raids Baron Dread's outpost and needs 50% to win.</p></div></li>
+            <li class="rh-rule rh-reveal"><span class="rh-rule__icon">👑</span><div><h3>The crown</h3><p>Destroying the enemy Omega Core wins outright. Otherwise, higher destruction wins; on a tie, the faster raid wins.</p></div></li>
+            <li class="rh-rule rh-reveal"><span class="rh-rule__icon">₡</span><div><h3>Credits &amp; loot</h3><p>Start with ₡3,000 and earn ₡450 a round plus mine income. Raids loot up to 20% of your rival's credits, and every duel win pays a ₡250 bonus.</p></div></li>
+            <li class="rh-rule rh-reveal"><span class="rh-rule__icon">🏆</span><div><h3>Winning</h3><p>Most crowns after round 5 wins the pot. Ties are broken by total destruction; a full tie splits the pot.</p></div></li>
+            <li class="rh-rule rh-reveal"><span class="rh-rule__icon">🔗</span><div><h3>Payouts</h3><p>The pot pays out in USDC on Arc, straight to the winner's wallet. Every raid is replayed from the same simulation, so everyone sees the same result.</p></div></li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="rh-sec" id="army">
+        <div class="rh-wrap">
+          <p class="rh-kicker">The roster</p>
+          <h2 class="rh-h2">10 troops. <span>15 buildings.</span></h2>
+          <p class="rh-sub">Mix ground and air, tanks and healers. Then build the defense that beats it.</p>
+          <h3 class="rh-tabs-title">Troops</h3>
+          <ul class="rh-roster">
+            {TROOP_KINDS.map((k) => (
+              <li class="rh-unit rh-reveal">
+                <div class="rh-unit__art"><TroopArt kind={k} /></div>
+                <h3>{UNITS[k].name}</h3>
+                <p>{blurb(UNITS[k].blurb)}</p>
+                <span class="rh-unit__tag">{UNITS[k].air ? 'air' : 'ground'} · {UNITS[k].space} space</span>
+              </li>
+            ))}
+          </ul>
+          <h3 class="rh-tabs-title">Buildings</h3>
+          <ul class="rh-roster">
+            <li class="rh-unit rh-reveal">
+              <div class="rh-unit__art"><BuildingArt kind="core" level={2} /></div>
+              <h3>{BUILDINGS.core.name}</h3>
+              <p>Your heart. Lose it and you lose the duel.</p>
+              <span class="rh-unit__tag rh-unit__tag--def">core</span>
+            </li>
+            {DEFENSES.map((k) => (
+              <li class="rh-unit rh-reveal">
+                <div class="rh-unit__art"><BuildingArt kind={k} level={2} /></div>
+                <h3>{BUILDINGS[k].name}</h3>
+                <p>{DEFENSE_BLURB[k]}</p>
+                <span class="rh-unit__tag rh-unit__tag--def">{tag(k)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <section class="rh-sec rh-sec--band" id="waitlist">
+        <div class="rh-wrap rh-wl">
+          <div>
+            <p class="rh-kicker">Waitlist · founding raiders</p>
+            <h2 class="rh-h2">Claim your <span>number.</span></h2>
+            <p class="rh-sub" style="margin-bottom:0">
+              Pick any number from 1 to 9999. It's yours for good: one per X handle, first come, first served. Share your card on X to join the waitlist.
+            </p>
+            <ol class="rh-wl__steps">
+              <li><b>1</b> Enter your X handle</li>
+              <li><b>2</b> Pick your number</li>
+              <li><b>3</b> Share your card on X to join</li>
+            </ol>
           </div>
-        ))}
-      </div>
-    </div>
-    <Waterwave />
-    <style>
-      .page {
-        position: relative;
-        z-index: 1;
-      }
-    </style>
-    <CookieBanner />
+          <WaitlistClaim client:load />
+        </div>
+      </section>
+
+      <section class="rh-sec" id="arc">
+        <div class="rh-wrap">
+          <div class="rh-arcband rh-reveal">
+            <div class="rh-arcband__mark"><ArcGlyph size={64} /></div>
+            <div>
+              <p class="rh-kicker" style="color:#a8d4ff">Built on Arc</p>
+              <h2>Real stakes, settled in USDC.</h2>
+              <p>
+                RAIDHOLD runs on Arc, the stablecoin-native chain where USDC is the money and the gas. Buy-ins go into the pot
+                and the winner is paid in USDC on Arc. Sign in with email or Google and a wallet is created for you: no seed phrase.
+              </p>
+              <ul>
+                <li>USDC buy-ins &amp; payouts</li>
+                <li>Wallet on sign-in</li>
+                <li>Arc testnet preview</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="rh-final">
+        <div class="rh-wrap">
+          <h2 class="rh-h2">Your hold is <span>waiting.</span></h2>
+          <p class="rh-sub" style="margin-inline:auto">Jump into a room now, or claim your founding number before the good ones go.</p>
+          <div class="rh-cta">
+            <a class="rh-btn rh-btn--gold rh-btn--lg" href="/play">⚔ Play now</a>
+            <a class="rh-btn rh-btn--x rh-btn--lg" href="#waitlist">🎟 Join the waitlist</a>
+          </div>
+        </div>
+      </section>
+    </main>
+    <Footer />
     <script>
-      import '../scripts/home-fx';
+      const v = document.getElementById('trailer') as HTMLVideoElement | null;
+      const b = document.getElementById('trailer-sound');
+      b?.addEventListener('click', () => {
+        if (!v) return;
+        v.muted = !v.muted;
+        if (!v.muted) {
+          v.currentTime = 0;
+          void v.play();
+        }
+        b.textContent = v.muted ? '🔇 Sound off' : '🔊 Sound on';
+        b.setAttribute('aria-pressed', String(!v.muted));
+      });
+      const io = new IntersectionObserver(
+        (es) => es.forEach((e) => e.isIntersecting && (e.target.classList.add('in'), io.unobserve(e.target))),
+        { rootMargin: '0px 0px -60px 0px' },
+      );
+      document.querySelectorAll('.rh-reveal').forEach((el) => io.observe(el));
     </script>
   </body>
 </html>

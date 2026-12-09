@@ -1,0 +1,26 @@
+---
+import Emblem from './Emblem.astro';
+import ArcGlyph from './ArcGlyph.astro';
+interface Props { home?: boolean }
+const { home = false } = Astro.props;
+const at = (id: string) => (home ? `#${id}` : `/#${id}`);
+---
+<header class="rh-nav">
+  <div class="rh-wrap rh-nav__in">
+    <a class="rh-logo" href="/" aria-label="RAIDHOLD home">
+      <Emblem size={38} />
+      <span class="rh-word">RAIDHOLD</span>
+    </a>
+    <nav class="rh-nav__links" aria-label="Site">
+      <a href={at('how')}>How to play</a>
+      <a href={at('rules')}>Rules</a>
+      <a href={at('army')}>Army</a>
+      <a href={at('waitlist')}>Waitlist</a>
+      <a href="/docs">Guide</a>
+    </nav>
+    <div class="rh-nav__end">
+      <a class="rh-arc" href={at('arc')}><ArcGlyph /> Built on Arc</a>
+      <a class="rh-btn rh-btn--gold" href="/play">⚔ Play</a>
+    </div>
+  </div>
+</header>

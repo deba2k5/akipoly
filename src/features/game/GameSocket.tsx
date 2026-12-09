@@ -106,6 +106,9 @@ interface GameSocketValue {
 }
 
 const Ctx = createContext<GameSocketValue | null>(null);
+/** For previews and tests: provide a mock socket. */
+export const GameSocketContext = Ctx;
+export type { GameSocketValue };
 
 export function useGameSocket(): GameSocketValue {
   const value = useContext(Ctx);
@@ -258,7 +261,7 @@ export function GameSocketProvider({ children }: { children: ReactNode }) {
         // Server closed this tab because newer tabs took over; reconnecting
         // would just kick one of them out in turn.
         if (event.code === CLOSE_OPENED_ELSEWHERE) {
-          toast('akipoly is open in another tab — reload this one to play here');
+          toast('raidhold is open in another tab — reload this one to play here');
           return;
         }
         const delay = Math.min(15_000, 1000 * 2 ** retry++);

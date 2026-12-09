@@ -100,7 +100,7 @@ export default function GameReview({ gameId, onBack }: Props) {
           {review.status === 'live' && ' · still playing'}
         </p>
         <p className="review__verdict">
-          {placement === 1 ? '🏆 you saved the multiverse.' : winner ? `${winner} won this table.` : 'the win was shared.'}
+          {placement === 1 ? '🏆 you took the pot.' : winner ? `${winner} won this table.` : 'the win was shared.'}
         </p>
       </header>
 

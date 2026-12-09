@@ -83,15 +83,15 @@ function DashboardGate() {
           </li>
           <li className="signin__step signin__step--c">
             <span className="signin__num" aria-hidden="true">3</span>
-            <strong>roll &amp; rule</strong>
-            <span>pick a hero, buy the multiverse, beat the clock.</span>
+            <strong>build &amp; raid</strong>
+            <span>pick a hero, ready up, raid for the pot.</span>
           </li>
         </ol>
         <button type="button" className="btn btn--lg dash__btn" onClick={login}>
           sign in
         </button>
         <p className="dash__fineprint">
-          first sign in creates your akipoly wallet on {network.name.toLowerCase()}. games are played in real
+          first sign in creates your raidhold wallet on {network.name.toLowerCase()}. games are played in real
           usdc{network.faucetUrl ? ' (free test usdc from the circle faucet)' : ''}.
         </p>
       </div>

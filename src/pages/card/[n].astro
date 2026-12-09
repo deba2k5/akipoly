@@ -1,0 +1,45 @@
+---
+import '../../styles/raidhold.css';
+import Head from '../../components/rh/Head.astro';
+import Nav from '../../components/rh/Nav.astro';
+import Footer from '../../components/rh/Footer.astro';
+import CardView from '../../features/brand/CardView';
+import { cardApi, type Card } from '../../lib/api';
+
+export const prerender = false;
+
+const n = Number(Astro.params.n);
+if (!Number.isInteger(n) || n < 1 || n > 9999) return Astro.redirect('/#waitlist');
+let card: Card | null = null;
+let loaded = false;
+try {
+  // Keep the page fast: if the game server is asleep, the browser fetches instead.
+  card = (await cardApi<{ card: Card | null }>(`/${n}`, undefined, 2500)).card;
+  loaded = true;
+} catch {
+  loaded = false;
+}
+const num = String(n).padStart(4, '0');
+const title = card ? `@${card.handle} claimed RAIDHOLD card #${num}` : `RAIDHOLD founding raider card #${num}`;
+---
+
+<!doctype html>
+<html lang="en" class="rh">
+  <head>
+    <Head
+      title={title}
+      description="Pick your number from 1 to 9999, share your card on X and join the RAIDHOLD waitlist. A live base-building raid game built on Arc."
+      image="/og-card.png"
+    />
+  </head>
+  <body>
+    <Nav />
+    <main class="rh-cardpage">
+      <div class="rh-wrap">
+        <p class="rh-kicker">Founding raider card</p>
+        <CardView client:load n={n} initial={card} loaded={loaded} />
+      </div>
+    </main>
+    <Footer />
+  </body>
+</html>

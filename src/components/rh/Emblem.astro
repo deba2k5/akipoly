@@ -1,0 +1,18 @@
+---
+/** RAIDHOLD emblem: a gold shield with a fortress gate. */
+interface Props { size?: number }
+const { size = 40 } = Astro.props;
+---
+<svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+  <defs>
+    <linearGradient id="rh-em-g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff4b0" />
+      <stop offset=".5" stop-color="#ffd23f" />
+      <stop offset="1" stop-color="#f08c00" />
+    </linearGradient>
+  </defs>
+  <path d="M32 3 57 12v18c0 15-10.5 25.5-25 31C17.5 55.5 7 45 7 30V12Z" fill="url(#rh-em-g)" stroke="#2a1500" stroke-width="4" stroke-linejoin="round" />
+  <path d="M17 44V25h5v4h5v-4h10v4h5v-4h5v19Z" fill="#2a1500" />
+  <path d="M27 44v-7a5 5 0 0 1 10 0v7Z" fill="#ffd23f" />
+  <path d="M22 18h20" stroke="#2a1500" stroke-width="3.5" stroke-linecap="round" />
+</svg>
