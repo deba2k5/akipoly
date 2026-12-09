@@ -26,7 +26,7 @@ export function BattlePanel({ raid, pick, setPick, count, setCount }: BattleProp
   return (
     <div className="sg-panel sg-panel--battle">
       <p className="sg-hint">
-        {total === 0 ? 'everything is on the field — watch it go.' : 'pick a troop, then tap the glowing outer ring to drop it.'}
+        {total === 0 ? 'everything is on the field — watch it go.' : 'pick a troop, then tap any yellow open ground to drop it (not right next to buildings). Fell the Omega Core to win the duel!'}
       </p>
       <div className="sg-deck" role="radiogroup" aria-label="Troop to drop">
         {kinds.map((k) => {
@@ -111,7 +111,7 @@ export function ScoreBar({
       <span className="sg-score__vs">vs</span>
       {theirs
         ? row(theirs, theirFrame, `${nameOf(board, theirs.attacker)} → you`, 'them')
-        : mine?.defender === DREAD && <p className="sg-score__dread">reach {DREAD_WIN_AT}% to take the crown</p>}
+        : mine?.defender === DREAD && <p className="sg-score__dread">reach {DREAD_WIN_AT}% or fell the core to take the crown</p>}
     </div>
   );
 }
@@ -147,6 +147,7 @@ export function RoundResults({ board, meId, onClose }: { board: GameState; meId:
                 {raid?.result ? (
                   <span className="sg-duel__stat">
                     {raid.result.destruction}% {raid.result.destruction > 0 && `in ${secs(raid.result.doneTick)}`}
+                    {raid.result.coreDown && <b className="sg-duel__core"> · ◆ core destroyed</b>}
                     {raid.loot > 0 && <em> · looted {cr(raid.loot)}</em>}
                   </span>
                 ) : (

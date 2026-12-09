@@ -11,6 +11,9 @@ import {
   BATTLE_TICKS,
   BUILDINGS,
   GRID,
+  GUARD_LEASH,
+  GUARD_SIGHT,
+  counts,
   UNIT,
   UNITS,
   heroMods,
@@ -101,13 +104,34 @@ export interface SimUnit {
   hit: boolean;
 }
 
+/** The defender's hero, fighting raiders on its own base. */
+export interface SimGuard {
+  hero: HeroId;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  cooldown: number;
+  target: number | null;
+  damage: number;
+  range: number;
+  speed: number;
+  splash: number;
+  facingLeft: boolean;
+  hit: boolean;
+  diedAt: number | null;
+}
+
 export interface Shot {
   fromX: number;
   fromY: number;
   toX: number;
   toY: number;
-  /** Defense kind, or 'unit' for an attacker's ranged hit. */
-  by: BuildingKind | 'unit';
+  /** Defense kind, 'unit' for an attacker's ranged hit, 'guard' for the defending hero. */
+  by: BuildingKind | 'unit' | 'guard';
   splash: number;
 }
 
@@ -132,6 +156,8 @@ export interface Sim {
   nextUnitId: number;
   /** Wall id on each tile (or -1). */
   wallAt: Int32Array;
+  /** The defender's hero, or null (Baron Dread has none). */
+  guard: SimGuard | null;
 }
 
 export interface BattleResult {
@@ -155,6 +181,36 @@ const dist2ToRect = (b: SimBuilding, x: number, y: number) => {
 };
 
 const dist2 = (ax: number, ay: number, bx: number, by: number) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
+
+function makeGuard(hero: HeroId, buildings: SimBuilding[]): SimGuard | null {
+  const core = buildings.find((b) => b.kind === 'core');
+  if (!core) return null;
+  const mods = heroMods(hero);
+  const def = UNITS.hero;
+  const hp = Math.round(def.hp * mods.heroHp);
+  // Posted just outside the front corner of the core.
+  const homeX = core.x1 + 600;
+  const homeY = core.y1 + 600;
+  return {
+    hero,
+    x: homeX,
+    y: homeY,
+    homeX,
+    homeY,
+    hp,
+    maxHp: hp,
+    alive: true,
+    cooldown: 0,
+    target: null,
+    damage: def.damage,
+    range: mods.heroRange ?? def.range,
+    speed: def.speed,
+    splash: mods.heroSplash,
+    facingLeft: true,
+    hit: false,
+    diedAt: null,
+  };
+}
 
 /** Lay out a battle at tick 0. */
 export function createSim(setup: BattleSetup): Sim {
@@ -202,7 +258,7 @@ export function createSim(setup: BattleSetup): Sim {
     units: [],
     shots: [],
     destroyed: 0,
-    total: buildings.filter((b) => b.kind !== 'wall').length,
+    total: buildings.filter((b) => counts(b.kind)).length,
     destruction: 0,
     doneTick: 0,
     coreDown: false,
@@ -211,6 +267,7 @@ export function createSim(setup: BattleSetup): Sim {
     attackerHero: setup.attackerHero,
     nextUnitId: 1,
     wallAt,
+    guard: setup.defenderHero ? makeGuard(setup.defenderHero, buildings) : null,
   };
 }
 
@@ -264,9 +321,9 @@ function pickTarget(sim: Sim, u: SimUnit): number | null {
     }
     return best?.id ?? null;
   };
-  if (u.prefers === 'defense') return pick((b) => isDefense(b.kind)) ?? pick((b) => b.kind !== 'wall');
-  if (u.prefers === 'wall') return pick((b) => b.kind === 'wall') ?? pick((b) => b.kind !== 'wall');
-  return pick((b) => b.kind !== 'wall');
+  if (u.prefers === 'defense') return pick((b) => isDefense(b.kind)) ?? pick((b) => counts(b.kind));
+  if (u.prefers === 'wall') return pick((b) => b.kind === 'wall') ?? pick((b) => counts(b.kind));
+  return pick((b) => counts(b.kind));
 }
 
 function damageBuilding(sim: Sim, b: SimBuilding, amount: number) {
@@ -280,6 +337,7 @@ function damageBuilding(sim: Sim, b: SimBuilding, amount: number) {
     sim.wallAt[b.y * GRID + b.x] = -1;
     return;
   }
+  if (!counts(b.kind)) return;
   if (b.kind === 'core') sim.coreDown = true;
   sim.destroyed += 1;
   const pct = Math.floor((sim.destroyed * 100) / sim.total);
@@ -294,6 +352,18 @@ function unitAct(sim: Sim, u: SimUnit, byId: Map<number, SimBuilding>) {
   u.py = u.y;
   u.hit = false;
   if (u.cooldown > 0) u.cooldown -= 1;
+
+  // Fight the defending hero when it gets in reach (Ram Drones only want walls).
+  const g = sim.guard;
+  if (g && g.alive && u.kind !== 'ram' && dist2(u.x, u.y, g.x, g.y) <= (u.range + 350) * (u.range + 350)) {
+    if (u.cooldown > 0) return;
+    u.cooldown = UNITS[u.kind].cooldown;
+    u.hit = true;
+    u.facingLeft = g.x < u.x;
+    if (u.range >= 2000) sim.shots.push({ fromX: u.x, fromY: u.y, toX: g.x, toY: g.y, by: 'unit', splash: 0 });
+    hurtGuard(sim, g, u.damage);
+    return;
+  }
 
   if (u.blocker !== null && !byId.get(u.blocker)?.alive) u.blocker = null;
   if (u.target === null || !byId.get(u.target)?.alive) {
@@ -320,7 +390,7 @@ function unitAct(sim: Sim, u: SimUnit, byId: Map<number, SimBuilding>) {
     if (u.kind === 'ram') {
       // Blows itself up, cracking every Barrier around the target.
       for (const b of sim.buildings) {
-        if (b !== goal && b.alive && b.kind === 'wall' && dist2ToRect(b, goal.cx, goal.cy) <= UNIT * UNIT) {
+        if (b !== goal && b.alive && b.kind === 'wall' && dist2ToRect(b, goal.cx, goal.cy) <= 1500 * 1500) {
           damageBuilding(sim, b, Math.floor(hit / 2));
         }
       }
@@ -357,9 +427,95 @@ function unitAct(sim: Sim, u: SimUnit, byId: Map<number, SimBuilding>) {
   u.y = ty;
 }
 
+function hurtGuard(sim: Sim, g: SimGuard, amount: number) {
+  g.hp -= amount;
+  if (g.hp <= 0) {
+    g.hp = 0;
+    g.alive = false;
+    g.diedAt = sim.tick;
+  }
+}
+
+function hurtUnit(sim: Sim, u: SimUnit, amount: number) {
+  if (!u.alive) return;
+  u.hp -= amount;
+  if (u.hp <= 0) {
+    u.hp = 0;
+    u.alive = false;
+    u.diedAt = sim.tick;
+  }
+}
+
+/** The defending hero: charges raiders near its post, never strays past its leash. */
+function guardAct(sim: Sim, g: SimGuard, unitsById: Map<number, SimUnit>) {
+  g.hit = false;
+  if (g.cooldown > 0) g.cooldown -= 1;
+  const near = (u: SimUnit) => u.alive && dist2(u.x, u.y, g.homeX, g.homeY) <= GUARD_SIGHT * GUARD_SIGHT;
+  let t = g.target !== null ? unitsById.get(g.target) : undefined;
+  if (!t || !near(t)) {
+    t = undefined;
+    let bestD = Infinity;
+    for (const u of sim.units) {
+      if (!near(u)) continue;
+      const d = dist2(u.x, u.y, g.x, g.y);
+      if (d < bestD || (d === bestD && t && u.id < t.id)) {
+        bestD = d;
+        t = u;
+      }
+    }
+    g.target = t?.id ?? null;
+  }
+  const walkTo = (x: number, y: number, stopAt: number) => {
+    const dx = x - g.x;
+    const dy = y - g.y;
+    const len = Math.floor(Math.sqrt(dx * dx + dy * dy));
+    if (len <= stopAt) return;
+    const step = Math.min(g.speed, len - stopAt);
+    const nx = g.x + Math.trunc((dx * step) / len);
+    const ny = g.y + Math.trunc((dy * step) / len);
+    if (dist2(nx, ny, g.homeX, g.homeY) > GUARD_LEASH * GUARD_LEASH) return;
+    if (dx < 0) g.facingLeft = true;
+    else if (dx > 0) g.facingLeft = false;
+    g.x = nx;
+    g.y = ny;
+  };
+  if (!t) {
+    walkTo(g.homeX, g.homeY, 0);
+    return;
+  }
+  if (dist2(t.x, t.y, g.x, g.y) > g.range * g.range) {
+    walkTo(t.x, t.y, g.range - 100);
+    return;
+  }
+  if (g.cooldown > 0) return;
+  g.cooldown = UNITS.hero.cooldown;
+  g.hit = true;
+  g.facingLeft = t.x < g.x;
+  if (g.range >= 2000 || g.splash > 0) sim.shots.push({ fromX: g.x, fromY: g.y, toX: t.x, toY: t.y, by: 'guard', splash: g.splash });
+  const victims = g.splash > 0 ? sim.units.filter((u) => u.alive && dist2(u.x, u.y, t!.x, t!.y) <= g.splash * g.splash) : [t];
+  for (const u of victims) hurtUnit(sim, u, g.damage);
+}
+
+/** Hidden traps go off once when a troop steps close. */
+function trapAct(sim: Sim, b: SimBuilding) {
+  const def = BUILDINGS.trap;
+  const r = def.trigger!;
+  if (!sim.units.some((u) => u.alive && dist2(u.x, u.y, b.cx, b.cy) <= r * r)) return;
+  b.alive = false;
+  b.hp = 0;
+  b.fellAt = sim.tick;
+  sim.shots.push({ fromX: b.cx, fromY: b.cy, toX: b.cx, toY: b.cy, by: 'trap', splash: b.splash });
+  for (const u of sim.units) if (u.alive && dist2(u.x, u.y, b.cx, b.cy) <= b.splash * b.splash) hurtUnit(sim, u, b.damage);
+}
+
 function defenseAct(sim: Sim, b: SimBuilding, unitsById: Map<number, SimUnit>) {
   if (b.cooldown > 0) b.cooldown -= 1;
-  const inRange = (u: SimUnit) => u.alive && dist2(u.x, u.y, b.cx, b.cy) <= b.range * b.range;
+  const minR = BUILDINGS[b.kind].minRange ?? 0;
+  const inRange = (u: SimUnit) => {
+    if (!u.alive) return false;
+    const d = dist2(u.x, u.y, b.cx, b.cy);
+    return d <= b.range * b.range && d >= minR * minR;
+  };
   let t = b.target !== null ? unitsById.get(b.target) : undefined;
   if (!t || !inRange(t)) {
     t = undefined;
@@ -378,14 +534,7 @@ function defenseAct(sim: Sim, b: SimBuilding, unitsById: Map<number, SimUnit>) {
   b.cooldown = BUILDINGS[b.kind].cooldown!;
   sim.shots.push({ fromX: b.cx, fromY: b.cy, toX: t.x, toY: t.y, by: b.kind, splash: b.splash });
   const victims = b.splash > 0 ? sim.units.filter((u) => u.alive && dist2(u.x, u.y, t!.x, t!.y) <= b.splash * b.splash) : [t];
-  for (const u of victims) {
-    u.hp -= b.damage;
-    if (u.hp <= 0) {
-      u.hp = 0;
-      u.alive = false;
-      u.diedAt = sim.tick;
-    }
-  }
+  for (const u of victims) hurtUnit(sim, u, b.damage);
 }
 
 /** Advance one tick. */
@@ -413,7 +562,12 @@ export function step(sim: Sim): void {
   }
 
   const unitsById = new Map(sim.units.map((u) => [u.id, u]));
-  for (const b of sim.buildings) if (b.alive && b.damage > 0) defenseAct(sim, b, unitsById);
+  if (sim.guard?.alive) guardAct(sim, sim.guard, unitsById);
+  for (const b of sim.buildings) {
+    if (!b.alive) continue;
+    if (b.kind === 'trap') trapAct(sim, b);
+    else if (b.damage > 0) defenseAct(sim, b, unitsById);
+  }
 }
 
 /** Run to `tick` (or the end). */
@@ -430,10 +584,11 @@ export function resolveBattle(setup: BattleSetup): BattleResult {
 }
 
 /**
- * Who won a mutual raid: deeper destruction wins; at equal destruction the
- * faster raid wins. Returns 1 if a won, -1 if b won, 0 for a draw.
+ * Who won a mutual raid: felling the enemy Omega Core comes first, then deeper
+ * destruction, then the faster raid. Returns 1 if a won, -1 if b won, 0 for a draw.
  */
 export function compareRaids(a: BattleResult, b: BattleResult): 1 | -1 | 0 {
+  if (a.coreDown !== b.coreDown) return a.coreDown ? 1 : -1;
   if (a.destruction !== b.destruction) return a.destruction > b.destruction ? 1 : -1;
   if (a.destruction === 0) return 0;
   if (a.doneTick !== b.doneTick) return a.doneTick < b.doneTick ? 1 : -1;

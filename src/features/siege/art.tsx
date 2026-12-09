@@ -22,12 +22,14 @@ export const ART_TOP: Record<BuildingKind, number> = {
   cannon: 46,
   coil: 86,
   lance: 100,
+  mortar: 40,
   wall: 50,
+  trap: 14,
   hangar: 66,
 };
 
 /** Where shots leave each defense, in art units above the anchor. */
-export const MUZZLE: Partial<Record<BuildingKind, number>> = { cannon: 26, coil: 74, lance: 84 };
+export const MUZZLE: Partial<Record<BuildingKind, number>> = { cannon: 26, coil: 74, lance: 84, mortar: 34 };
 
 const INK = '#171717';
 const SW = 1.4;
@@ -320,6 +322,70 @@ function Hangar({ level }: { level: number }) {
   );
 }
 
+function Mortar({ level, aim, firing }: { level: number; aim: number; firing: boolean }) {
+  const tube = ['#5d4037', '#4b5058', '#2b2b38'][level - 1]!;
+  const band = ['#b87333', '#8a8f98', '#e0b400'][level - 1]!;
+  // The tube leans toward its target.
+  const lean = Math.cos((aim * Math.PI) / 180) * 14;
+  return (
+    <>
+      <Shadow rx={44} ry={22} />
+      {/* sandbag pit */}
+      <Cyl r={38} h={10} c="#a1887f" />
+      {[-30, -18, -6, 6, 18, 30].map((x) => (
+        <ellipse key={x} cx={x} cy={-10 + Math.sqrt(Math.max(0, 1 - (x / 38) ** 2)) * 17} rx={7} ry={4} fill="#d7c49e" stroke={INK} strokeWidth={1} />
+      ))}
+      <ellipse cx={0} cy={-10} rx={28} ry={13} fill="#5d4a3a" stroke={INK} strokeWidth={SW} />
+      <g transform={`translate(0 -12) rotate(${lean})`}>
+        <g className={firing ? 'sg-art-recoil-y' : undefined}>
+          <path d="M-11,2 L-9,-26 L9,-26 L11,2 Z" fill={tube} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
+          <path d="M-6,0 L-5,-24" stroke="rgba(255,255,255,0.3)" strokeWidth={3} />
+          <rect x={-11} y={-14} width={22} height={4} fill={band} stroke={INK} strokeWidth={1} />
+          <ellipse cx={0} cy={-26} rx={10} ry={4.5} fill={shade(tube, -0.2)} stroke={INK} strokeWidth={SW} />
+          <ellipse cx={0} cy={-26} rx={6.5} ry={2.6} fill={INK} />
+          {firing && (
+            <g className="sg-art-flash">
+              <circle cx={0} cy={-36} r={10} fill="#fff500" />
+              <circle cx={4} cy={-48} r={7} fill="rgba(140,140,140,0.75)" />
+            </g>
+          )}
+        </g>
+      </g>
+      <circle cx={-16} cy={-2} r={4} fill="#3b3b3b" stroke={INK} strokeWidth={1} />
+      <circle cx={-9} cy={1} r={4} fill="#3b3b3b" stroke={INK} strokeWidth={1} />
+    </>
+  );
+}
+
+function Trap({ level }: { level: number }) {
+  return (
+    <>
+      <polygon points="0,-16 32,0 0,16 -32,0" fill="rgba(23,23,23,0.18)" />
+      <polygon points="0,-12 24,0 0,12 -24,0" fill="#6b6f78" stroke={INK} strokeWidth={SW} />
+      <polygon points="0,-7 14,0 0,7 -14,0" fill="#4b4f58" stroke={INK} strokeWidth={1} />
+      <circle cx={0} cy={-3} r={3 + level} fill="#ff2e2e" stroke={INK} strokeWidth={1} className="sg-art-pulse" />
+      <line x1={-18} y1={0} x2={-10} y2={4} stroke="#e0b400" strokeWidth={1.5} />
+      <line x1={10} y1={-4} x2={18} y2={0} stroke="#e0b400" strokeWidth={1.5} />
+    </>
+  );
+}
+
+function Crater({ fresh }: { fresh: boolean }) {
+  return (
+    <>
+      <ellipse cx={0} cy={0} rx={30} ry={15} fill="rgba(40,25,15,0.6)" />
+      <ellipse cx={0} cy={0} rx={18} ry={8} fill="rgba(20,12,8,0.7)" />
+      {fresh && (
+        <g className="sg-art-smoke">
+          <circle cx={0} cy={-16} r={14} fill="#ff6b4a" />
+          <circle cx={-6} cy={-24} r={10} fill="#fff500" />
+          <circle cx={8} cy={-30} r={9} fill="#7a716a" />
+        </g>
+      )}
+    </>
+  );
+}
+
 function Rubble({ big, fresh }: { big: boolean; fresh: boolean }) {
   return (
     <g transform={big ? 'scale(1)' : undefined}>
@@ -381,7 +447,9 @@ export const BuildingArt = memo(function BuildingArt({
   icon = false,
 }: BuildingArtProps) {
   let body: ReactNode;
-  if (down) body = <Rubble big={kind === 'core'} fresh={fresh} />;
+  if (down) body = kind === 'trap' ? <Crater fresh={fresh} /> : <Rubble big={kind === 'core'} fresh={fresh} />;
+  else if (kind === 'mortar') body = <Mortar level={level} aim={aim} firing={firing} />;
+  else if (kind === 'trap') body = <Trap level={level} />;
   else if (kind === 'core') body = <Core level={level} />;
   else if (kind === 'mine') body = <Mine level={level} />;
   else if (kind === 'cannon') body = <Cannon level={level} aim={aim} firing={firing} />;
@@ -484,6 +552,53 @@ export const TroopArt = memo(function TroopArt({ kind, className = '' }: { kind:
   return (
     <svg viewBox={TROOP_VIEWBOX} className={`sg-tart ${className}`} aria-hidden="true">
       {kind === 'trooper' ? <Trooper /> : kind === 'ranger' ? <Ranger /> : kind === 'ram' ? <Ram /> : <Titan />}
+    </svg>
+  );
+});
+
+// ------------------------------------------------------------------ scenery
+
+export type DecoKind = 'tree' | 'pine' | 'rock' | 'bush';
+export const DECO_VIEWBOX = '-25 -60 50 66';
+export const DECO_BELOW = 6 / 66;
+
+export const DecoArt = memo(function DecoArt({ kind }: { kind: DecoKind }) {
+  return (
+    <svg viewBox={DECO_VIEWBOX} className="sg-deco" aria-hidden="true">
+      <ellipse cx={3} cy={1} rx={kind === 'rock' ? 15 : 13} ry={6} fill="rgba(23,23,23,0.25)" />
+      {kind === 'tree' && (
+        <>
+          <rect x={-3} y={-22} width={6} height={22} rx={2} fill="#6d4c41" stroke={INK} strokeWidth={1.2} />
+          <circle cx={0} cy={-34} r={15} fill="#43a047" stroke={INK} strokeWidth={1.3} />
+          <circle cx={-8} cy={-28} r={9} fill="#388e3c" stroke={INK} strokeWidth={1.1} />
+          <circle cx={8} cy={-26} r={8} fill="#2e7d32" stroke={INK} strokeWidth={1.1} />
+          <circle cx={-4} cy={-40} r={5} fill="#81c784" />
+        </>
+      )}
+      {kind === 'pine' && (
+        <>
+          <rect x={-2.5} y={-12} width={5} height={12} fill="#5d4037" stroke={INK} strokeWidth={1.1} />
+          <polygon points="0,-56 14,-30 -14,-30" fill="#2e7d32" stroke={INK} strokeWidth={1.2} strokeLinejoin="round" />
+          <polygon points="0,-42 17,-12 -17,-12" fill="#388e3c" stroke={INK} strokeWidth={1.2} strokeLinejoin="round" />
+          <polygon points="0,-42 17,-12 0,-12" fill="rgba(0,0,0,0.18)" />
+        </>
+      )}
+      {kind === 'rock' && (
+        <>
+          <polygon points="-15,0 -12,-12 -2,-18 10,-14 15,-3 8,3 -8,3" fill="#9e9e9e" stroke={INK} strokeWidth={1.3} strokeLinejoin="round" />
+          <polygon points="-2,-18 10,-14 15,-3 4,-6" fill="#757575" />
+          <polygon points="-12,-12 -2,-18 -4,-9" fill="#bdbdbd" />
+        </>
+      )}
+      {kind === 'bush' && (
+        <>
+          <circle cx={-6} cy={-7} r={8} fill="#558b2f" stroke={INK} strokeWidth={1.1} />
+          <circle cx={6} cy={-8} r={9} fill="#689f38" stroke={INK} strokeWidth={1.1} />
+          <circle cx={0} cy={-13} r={7} fill="#7cb342" stroke={INK} strokeWidth={1.1} />
+          <circle cx={4} cy={-10} r={1.6} fill="#ff2e2e" />
+          <circle cx={-5} cy={-9} r={1.6} fill="#ff2e2e" />
+        </>
+      )}
     </svg>
   );
 });

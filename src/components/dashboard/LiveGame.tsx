@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { placementError, type Action, type GameState } from '../../../backend/src/domain/engine';
 import type { GameView, LobbyView } from '../../../backend/src/shared/protocol';
-import { BUILDINGS, HEROES, TIMERS, inDropZone, type UnitKind } from '../../../backend/src/shared/siege';
+import { BUILDINGS, HEROES, TIMERS, canDrop, type BuildingKind, type UnitKind } from '../../../backend/src/shared/siege';
 import { useGameSocket } from '../../features/game/GameSocket';
 import Field3D, { type Ghost } from '../../features/siege/Field3D';
 import BuildPanel, { type Tool } from '../../features/siege/BuildPanel';
@@ -105,6 +105,8 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   const [pick, setPick] = useState<UnitKind | null>('hero');
   const [count, setCount] = useState(1);
   const [showResults, setShowResults] = useState(true);
+  /** Which base fills the big view during a battle: your raid, or your own base under attack. */
+  const [focus, setFocus] = useState<'raid' | 'home'>('raid');
   const stageRef = useRef<HTMLElement | null>(null);
   const confettiDone = useRef(false);
 
@@ -116,6 +118,7 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
     setSelected(null);
     setPick('hero');
     setShowResults(true);
+    setFocus('raid');
     if (board.phase === 'battle') sfx.doom();
     else if (board.phase === 'build' && board.round > 1) sfx.coin();
   }, [board.phase, board.round]);
@@ -142,19 +145,32 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   const mainFrame = useRaid(mainRaid, board.phaseStartedAt, clockOffset, { live, sound: true });
   const sideFrame = useRaid(sideRaid, board.phaseStartedAt, clockOffset, { live, sound: false });
 
+  // Big buildings are centred on the pointer: the tile under it maps to their top-left corner.
+  const corner = (kind: BuildingKind, x: number, y: number) => {
+    const h = Math.floor((BUILDINGS[kind].size - 1) / 2);
+    return { x: x - h, y: y - h };
+  };
+
   // Build-phase ghost.
   let ghost: Ghost | null = null;
   if (board.phase === 'build' && me && hover && tool) {
     if (tool.type === 'place') {
-      ghost = { kind: tool.kind, x: hover.x, y: hover.y, ok: placementError(me.base, tool.kind, hover.x, hover.y) === null };
+      const c = corner(tool.kind, hover.x, hover.y);
+      ghost = { kind: tool.kind, ...c, ok: placementError(me.base, tool.kind, c.x, c.y) === null };
     } else {
       const b = me.base.find((x) => x.id === tool.id);
-      if (b) ghost = { kind: b.kind, x: hover.x, y: hover.y, ok: placementError(me.base, b.kind, hover.x, hover.y, b.id) === null };
+      if (b) {
+        const c = corner(b.kind, hover.x, hover.y);
+        ghost = { kind: b.kind, ...c, ok: placementError(me.base, b.kind, c.x, c.y, b.id) === null };
+      }
     }
   }
 
-  const onBuildTile = async (x: number, y: number) => {
+  const onBuildTile = async (hx: number, hy: number) => {
     if (!me || !tool) return;
+    const kind = tool.type === 'place' ? tool.kind : me.base.find((z) => z.id === tool.id)?.kind;
+    if (!kind) return;
+    const { x, y } = corner(kind, hx, hy);
     if (tool.type === 'place') {
       if (placementError(me.base, tool.kind, x, y)) return;
       if (await play({ t: 'place', kind: tool.kind, x, y })) sfx.build();
@@ -169,7 +185,7 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
   };
 
   const onDropTile = async (x: number, y: number) => {
-    if (!myRaid || !pick || !inDropZone(x, y)) return;
+    if (!myRaid || !pick || !canDrop(myRaid.base, x, y)) return;
     const left = pick === 'hero' ? (myRaid.heroReady ? 1 : 0) : myRaid.army[pick];
     if (left < 1) return;
     const n = pick === 'hero' ? 1 : Math.min(count, left);
@@ -223,6 +239,8 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
                 mode="edit"
                 buildings={me.base}
                 ownerHero={me.hero}
+                revealTraps
+                seed={me.id}
                 ghost={ghost}
                 selectedId={selected}
                 onTile={(x, y) => void onBuildTile(x, y)}
@@ -250,39 +268,71 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
           {inRaid && (
             <>
               <ScoreBar board={board} mine={mainRaid} theirs={sideRaid} myFrame={mainFrame} theirFrame={sideFrame} />
-              <div className="sg-arena">
-                {mainRaid && (
-                  <div className="sg-arena__main">
+              {(() => {
+                const raidName = mainRaid
+                  ? myRaid
+                    ? `your raid on ${opponentName(mainRaid.defender)}`
+                    : `${board.players[mainRaid.attacker]?.name} raids ${opponentName(mainRaid.defender)}`
+                  : '';
+                const homeName = sideRaid
+                  ? myRaid
+                    ? `${board.players[sideRaid.attacker]?.name} raids your base`
+                    : `${board.players[sideRaid.attacker]?.name} raids back`
+                  : '';
+                const raidBig = focus === 'raid' || !sideRaid;
+                const raidField = (big: boolean) =>
+                  mainRaid && (
                     <Field3D
-                      size="lg"
-                      mode={myRaid && live ? 'raid' : 'watch'}
+                      size={big ? 'lg' : 'sm'}
+                      mode={myRaid && live && big ? 'raid' : 'watch'}
                       buildings={mainRaid.base}
                       frame={mainFrame}
                       attackerHero={mainRaid.attackerHero}
-                      armed={!!myRaid && live && !!pick}
-                      onTile={myRaid && live ? (x, y) => void onDropTile(x, y) : undefined}
-                      label={myRaid ? `your raid on ${opponentName(mainRaid.defender)}` : `${board.players[mainRaid.attacker]?.name} raids ${opponentName(mainRaid.defender)}`}
+                      ownerHero={mainRaid.defenderHero}
+                      seed={mainRaid.defender}
+                      armed={big && !!myRaid && live && !!pick}
+                      onTile={big && myRaid && live ? (x, y) => void onDropTile(x, y) : undefined}
+                      label={raidName}
                     />
-                  </div>
-                )}
-                <div className="sg-arena__side">
-                  {sideRaid ? (
+                  );
+                const homeField = (big: boolean) =>
+                  sideRaid && (
                     <Field3D
-                      size="sm"
+                      size={big ? 'lg' : 'sm'}
                       mode="watch"
                       buildings={sideRaid.base}
                       frame={sideFrame}
                       attackerHero={sideRaid.attackerHero}
-                      label={myRaid ? `${board.players[sideRaid.attacker]?.name} raids you` : `${board.players[sideRaid.attacker]?.name} raids back`}
+                      ownerHero={sideRaid.defenderHero}
+                      revealTraps={sideRaid.defender === meId}
+                      seed={sideRaid.defender}
+                      label={homeName}
                     />
-                  ) : (
-                    <p className="sg-hint">No one raids your base this round.</p>
-                  )}
-                  {board.phase === 'battle' && myRaid && (
-                    <BattlePanel raid={myRaid} pick={pick} setPick={setPick} count={count} setCount={setCount} />
-                  )}
-                </div>
-              </div>
+                  );
+                return (
+                  <div className="sg-arena">
+                    <div className="sg-arena__main">{raidBig ? raidField(true) : homeField(true)}</div>
+                    <div className="sg-arena__side">
+                      {sideRaid ? (
+                        <button
+                          type="button"
+                          className="sg-swap"
+                          onClick={() => setFocus(raidBig ? 'home' : 'raid')}
+                          title="Show this one big"
+                        >
+                          {raidBig ? homeField(false) : raidField(false)}
+                          <span className="sg-swap__label">{raidBig ? '⛨ defend view — tap to enlarge' : '⚔ back to your raid'}</span>
+                        </button>
+                      ) : (
+                        <p className="sg-hint">No one raids your base this round.</p>
+                      )}
+                      {board.phase === 'battle' && myRaid && (
+                        <BattlePanel raid={myRaid} pick={raidBig ? pick : null} setPick={(u) => { setFocus('raid'); setPick(u); }} count={count} setCount={setCount} />
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </>
           )}
           {board.phase === 'results' && showResults && <RoundResults board={board} meId={meId} onClose={() => setShowResults(false)} />}

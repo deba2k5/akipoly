@@ -15,16 +15,16 @@ export const GAME_ROUNDS = 5;
 export const MIN_PLAYERS = 2;
 export const MAX_SEATS = 6;
 
-export const START_CREDITS = 1200;
+export const START_CREDITS = 2600;
 /** Paid to everyone at the start of every Build phase after the first. */
-export const ROUND_INCOME = 250;
+export const ROUND_INCOME = 450;
 /** Share of the defender's credits an attacker loots at 100% destruction. */
 export const LOOT_RATE = 0.2;
 /** Credits for winning a duel. */
-export const WIN_BONUS = 150;
+export const WIN_BONUS = 250;
 /** Selling refunds this share of everything spent on a building. */
 export const SELL_REFUND = 0.5;
-/** Raiding Baron Dread's outpost (odd player out) wins the crown at this destruction. */
+/** Raiding Baron Dread's outpost (odd player out) wins the crown at this destruction (or by felling its core). */
 export const DREAD_WIN_AT = 50;
 
 // ---------------------------------------------------------------- time
@@ -45,17 +45,46 @@ export const TIMERS = {
 // ---------------------------------------------------------------- field
 
 /** The battlefield is GRID × GRID tiles. */
-export const GRID = 16;
-/** Buildings go on tiles BUILD_MIN..BUILD_MAX (inclusive); the ring around them is the drop zone. */
-export const BUILD_MIN = 2;
-export const BUILD_MAX = 13;
+export const GRID = 28;
+/** Buildings go on tiles BUILD_MIN..BUILD_MAX (inclusive); the border around them is open ground. */
+export const BUILD_MIN = 3;
+export const BUILD_MAX = 24;
 /** Positions inside the simulation are in milli-tiles. */
 export const UNIT = 1000;
 
+export const inField = (x: number, y: number) => x >= 0 && y >= 0 && x < GRID && y < GRID;
 export const inBuildArea = (x: number, y: number) =>
   x >= BUILD_MIN && x <= BUILD_MAX && y >= BUILD_MIN && y <= BUILD_MAX;
-export const inDropZone = (x: number, y: number) =>
-  x >= 0 && y >= 0 && x < GRID && y < GRID && !inBuildArea(x, y);
+
+/**
+ * Troops can be dropped on any tile that is not on or right next to a
+ * building (hidden traps don't count). `base` is the defender's layout.
+ */
+export function canDrop(base: readonly { kind: BuildingKind; x: number; y: number }[], x: number, y: number): boolean {
+  if (!inField(x, y)) return false;
+  for (const b of base) {
+    if (b.kind === 'trap') continue;
+    const s = BUILDINGS[b.kind].size;
+    if (x >= b.x - 1 && x <= b.x + s && y >= b.y - 1 && y <= b.y + s) return false;
+  }
+  return true;
+}
+
+/** Every tile where troops may land, as a GRID×GRID mask (1 = allowed). */
+export function dropMask(base: readonly { kind: BuildingKind; x: number; y: number }[]): Uint8Array {
+  const m = new Uint8Array(GRID * GRID).fill(1);
+  for (const b of base) {
+    if (b.kind === 'trap') continue;
+    const s = BUILDINGS[b.kind].size;
+    for (let y = b.y - 1; y <= b.y + s; y++) for (let x = b.x - 1; x <= b.x + s; x++) if (inField(x, y)) m[y * GRID + x] = 0;
+  }
+  return m;
+}
+
+/** The defender's hero guards its base: it stays within this reach of its post. */
+export const GUARD_LEASH = 7000;
+/** …and charges raiders that come this close to its post. */
+export const GUARD_SIGHT = 6000;
 
 // ---------------------------------------------------------------- heroes
 
@@ -134,7 +163,7 @@ export const heroArt = (id: HeroId, view: HeroView = 'three_quarter') => `/heroe
 
 // ---------------------------------------------------------------- buildings
 
-export type BuildingKind = 'core' | 'mine' | 'cannon' | 'coil' | 'lance' | 'wall' | 'hangar';
+export type BuildingKind = 'core' | 'mine' | 'cannon' | 'coil' | 'lance' | 'mortar' | 'wall' | 'trap' | 'hangar';
 export const MAX_LEVEL = 3;
 
 export interface BuildingLevel {
@@ -153,7 +182,7 @@ export interface BuildingDef {
   kind: BuildingKind;
   name: string;
   /** Footprint in tiles (square). */
-  size: 1 | 2;
+  size: 1 | 2 | 3 | 4;
   blurb: string;
   color: string;
   icon: string;
@@ -163,59 +192,80 @@ export interface BuildingDef {
   cooldown?: number;
   /** Splash radius (milli-tiles) for area damage. */
   splash?: number;
+  /** Can't hit troops closer than this (milli-tiles). */
+  minRange?: number;
+  /** Traps: hidden from raiders, go off when a troop comes this close (milli-tiles). */
+  trigger?: number;
   /** How many the Omega Core allows at core level 1, 2, 3. */
   limit: [number, number, number];
 }
 
 export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   core: {
-    kind: 'core', name: 'Omega Core', size: 2, color: '#FFF500', icon: '◆',
-    blurb: 'Your headquarters. Its level caps every other building.',
-    levels: [{ cost: 0, hp: 1600 }, { cost: 700, hp: 2300 }, { cost: 1300, hp: 3100 }],
+    kind: 'core', name: 'Omega Core', size: 4, color: '#FFF500', icon: '◆',
+    blurb: 'Your great hall. Protect it: if it falls, you lose the duel. Its level caps every other building.',
+    levels: [{ cost: 0, hp: 4200 }, { cost: 900, hp: 6000 }, { cost: 1700, hp: 8200 }],
     limit: [1, 1, 1],
   },
   mine: {
-    kind: 'mine', name: 'Quantum Mine', size: 1, color: '#A78BFA', icon: '₡',
+    kind: 'mine', name: 'Quantum Mine', size: 2, color: '#A78BFA', icon: '₡',
     blurb: 'Earns credits every round.',
-    levels: [{ cost: 150, hp: 420, income: 70 }, { cost: 260, hp: 560, income: 115 }, { cost: 420, hp: 720, income: 170 }],
-    limit: [2, 3, 4],
+    levels: [{ cost: 150, hp: 700, income: 80 }, { cost: 280, hp: 950, income: 130 }, { cost: 450, hp: 1250, income: 190 }],
+    limit: [3, 4, 5],
   },
   cannon: {
-    kind: 'cannon', name: 'Pulse Cannon', size: 1, color: '#FF6B4A', icon: '◉',
-    blurb: 'Steady single-target fire.',
-    levels: [{ cost: 220, hp: 560, damage: 34 }, { cost: 380, hp: 760, damage: 50 }, { cost: 600, hp: 1000, damage: 70 }],
-    range: 4500, cooldown: 8,
-    limit: [2, 3, 4],
+    kind: 'cannon', name: 'Pulse Cannon', size: 2, color: '#FF6B4A', icon: '◉',
+    blurb: 'Steady single-target fire at ground troops.',
+    levels: [{ cost: 220, hp: 900, damage: 38 }, { cost: 400, hp: 1200, damage: 56 }, { cost: 640, hp: 1600, damage: 78 }],
+    range: 7000, cooldown: 8,
+    limit: [3, 4, 5],
   },
   coil: {
-    kind: 'coil', name: 'Arc Coil', size: 1, color: '#4FC3D9', icon: 'ϟ',
-    blurb: 'Short-range arcs that hit every troop nearby.',
-    levels: [{ cost: 380, hp: 500, damage: 26 }, { cost: 600, hp: 680, damage: 40 }, { cost: 880, hp: 880, damage: 56 }],
-    range: 3000, cooldown: 12, splash: 1300,
-    limit: [1, 2, 2],
+    kind: 'coil', name: 'Arc Coil', size: 2, color: '#4FC3D9', icon: 'ϟ',
+    blurb: 'Short-range lightning that hits every troop nearby.',
+    levels: [{ cost: 380, hp: 850, damage: 30 }, { cost: 620, hp: 1150, damage: 46 }, { cost: 900, hp: 1500, damage: 64 }],
+    range: 4500, cooldown: 12, splash: 1500,
+    limit: [1, 2, 3],
   },
   lance: {
-    kind: 'lance', name: 'Sky Lance', size: 1, color: '#2B3A8C', icon: '➶',
-    blurb: 'Slow, huge hits from across the base.',
-    levels: [{ cost: 340, hp: 460, damage: 95 }, { cost: 560, hp: 620, damage: 140 }, { cost: 860, hp: 820, damage: 195 }],
-    range: 7000, cooldown: 24,
+    kind: 'lance', name: 'Sky Lance', size: 2, color: '#2B3A8C', icon: '➶',
+    blurb: 'A crossbow tower: slow, huge hits from across the base.',
+    levels: [{ cost: 340, hp: 800, damage: 110 }, { cost: 580, hp: 1080, damage: 160 }, { cost: 880, hp: 1420, damage: 220 }],
+    range: 10_000, cooldown: 22,
+    limit: [2, 2, 3],
+  },
+  mortar: {
+    kind: 'mortar', name: 'Quake Mortar', size: 2, color: '#8D6E63', icon: '⬤',
+    blurb: 'Lobs shells deep across the base and splashes groups. Blind up close.',
+    levels: [{ cost: 450, hp: 900, damage: 42 }, { cost: 700, hp: 1200, damage: 60 }, { cost: 1000, hp: 1550, damage: 82 }],
+    range: 12_000, minRange: 3500, cooldown: 30, splash: 1700,
     limit: [1, 1, 2],
   },
   wall: {
     kind: 'wall', name: 'Barrier', size: 1, color: '#8A8A8A', icon: '▦',
-    blurb: 'Blocks the way. Troops must break through.',
-    levels: [{ cost: 15, hp: 700 }, { cost: 35, hp: 1150 }, { cost: 70, hp: 1700 }],
-    limit: [24, 36, 48],
+    blurb: 'Blocks the way. Troops must break through. Ring your Omega Core with them.',
+    levels: [{ cost: 10, hp: 900 }, { cost: 30, hp: 1500 }, { cost: 70, hp: 2300 }],
+    limit: [60, 90, 120],
+  },
+  trap: {
+    kind: 'trap', name: 'Spark Trap', size: 1, color: '#FF2E2E', icon: '✸',
+    blurb: 'Hidden from raiders. Blasts troops that walk over it, once.',
+    levels: [{ cost: 60, hp: 1, damage: 150 }, { cost: 120, hp: 1, damage: 220 }, { cost: 200, hp: 1, damage: 300 }],
+    splash: 1600, trigger: 1100,
+    limit: [4, 6, 8],
   },
   hangar: {
-    kind: 'hangar', name: 'Hangar', size: 1, color: '#00C853', icon: '⌂',
-    blurb: 'Holds your army. More hangars, bigger raids.',
-    levels: [{ cost: 200, hp: 520, capacity: 10 }, { cost: 360, hp: 680, capacity: 15 }, { cost: 560, hp: 860, capacity: 21 }],
-    limit: [2, 3, 3],
+    kind: 'hangar', name: 'Hangar', size: 3, color: '#00C853', icon: '⌂',
+    blurb: 'Barracks for your army. More hangars, bigger raids.',
+    levels: [{ cost: 200, hp: 900, capacity: 12 }, { cost: 380, hp: 1150, capacity: 18 }, { cost: 600, hp: 1450, capacity: 25 }],
+    limit: [2, 3, 4],
   },
 };
 export const BUILDING_KINDS = Object.keys(BUILDINGS) as BuildingKind[];
-export const DEFENSES: readonly BuildingKind[] = ['cannon', 'coil', 'lance'];
+export const DEFENSES: readonly BuildingKind[] = ['cannon', 'coil', 'lance', 'mortar'];
+/** Buildings that don't count toward destruction. */
+export const UNCOUNTED: readonly BuildingKind[] = ['wall', 'trap'];
+export const counts = (k: BuildingKind) => !UNCOUNTED.includes(k);
 export const isDefense = (k: BuildingKind) => DEFENSES.includes(k);
 
 // ---------------------------------------------------------------- troops
@@ -248,23 +298,23 @@ export interface UnitDef {
 export const UNITS: Record<UnitKind, UnitDef> = {
   trooper: {
     kind: 'trooper', name: 'Trooper', icon: '⚔', blurb: 'Cheap, tough enough, hits whatever is closest.',
-    cost: 20, space: 1, hp: 120, damage: 13, cooldown: 10, range: 600, speed: 100, prefers: 'any', wallX: 1,
+    cost: 20, space: 1, hp: 150, damage: 16, cooldown: 10, range: 600, speed: 110, prefers: 'any', wallX: 1,
   },
   ranger: {
     kind: 'ranger', name: 'Ranger', icon: '➹', blurb: 'Fragile, fires from behind the line.',
-    cost: 30, space: 1, hp: 60, damage: 11, cooldown: 10, range: 3000, speed: 120, prefers: 'any', wallX: 1,
+    cost: 30, space: 1, hp: 75, damage: 14, cooldown: 10, range: 3500, speed: 125, prefers: 'any', wallX: 1,
   },
   ram: {
     kind: 'ram', name: 'Ram Drone', icon: '✹', blurb: 'Rushes the nearest Barrier and blows a hole in it.',
-    cost: 50, space: 2, hp: 55, damage: 70, cooldown: 1, range: 500, speed: 200, prefers: 'wall', wallX: 12,
+    cost: 50, space: 2, hp: 70, damage: 80, cooldown: 1, range: 500, speed: 210, prefers: 'wall', wallX: 12,
   },
   titan: {
     kind: 'titan', name: 'Siege Titan', icon: '⛨', blurb: 'Huge armour, walks straight to the defenses.',
-    cost: 120, space: 5, hp: 950, damage: 32, cooldown: 15, range: 800, speed: 70, prefers: 'defense', wallX: 1,
+    cost: 120, space: 5, hp: 1400, damage: 40, cooldown: 15, range: 800, speed: 80, prefers: 'defense', wallX: 1,
   },
   hero: {
-    kind: 'hero', name: 'Hero', icon: '★', blurb: 'Your Omega Assembly hero. One per raid, free.',
-    cost: 0, space: 0, hp: 1300, damage: 62, cooldown: 10, range: 800, speed: 100, prefers: 'any', wallX: 1,
+    kind: 'hero', name: 'Hero', icon: '★', blurb: 'Your Omega Assembly hero: raids with you for free, and guards your own base while you are away.',
+    cost: 0, space: 0, hp: 1800, damage: 75, cooldown: 10, range: 800, speed: 110, prefers: 'any', wallX: 1,
   },
 };
 export const TROOP_KINDS: TroopKind[] = ['trooper', 'ranger', 'ram', 'titan'];

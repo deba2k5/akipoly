@@ -17,12 +17,14 @@ import type pg from 'pg';
 import { env } from '../config/env.js';
 import { withTx } from '../db/pool.js';
 import {
+  abortGame,
   act,
   applyTimeout,
   EngineError,
   newGame,
   playerIds,
   scoreOf,
+  SIEGE_VERSION,
   type Action,
   type GameState,
 } from '../domain/engine.js';
@@ -169,6 +171,7 @@ export async function playAction(userId: string, gameId: string, action: Action)
     const game = await lockGame(c, gameId);
     if (!game) throw notFound('game not found');
     if (game.status !== 'live' || !isSiege(game.state)) throw conflict('this game is over');
+    if (game.state.v !== SIEGE_VERSION) throw conflict('this game used older rules and is being wound up');
     let next: GameState;
     try {
       next = act(game.state, userId, action as Action, Date.now());
@@ -186,6 +189,12 @@ export async function playAction(userId: string, gameId: string, action: Action)
 export async function timeoutGame(c: pg.PoolClient, gameId: string): Promise<{ lobbyId: string; finished: boolean } | null> {
   const game = await lockGame(c, gameId, true);
   if (!game || game.status !== 'live' || !isSiege(game.state) || game.state.deadline === null) return null;
+  // A game started under older rules can't be played on the new field: end it, pot shared.
+  if (game.state.v !== SIEGE_VERSION) {
+    const finished = await save(c, game, game.state, abortGame(game.state));
+    log.warn({ gameId: game.id }, 'old-rules siege game wound up, pot shared');
+    return { lobbyId: game.lobby_id, finished };
+  }
   // The database decided it is due; never let a little clock skew stall the table.
   const next = applyTimeout(game.state, Math.max(Date.now(), game.state.deadline));
   if (next === game.state) {

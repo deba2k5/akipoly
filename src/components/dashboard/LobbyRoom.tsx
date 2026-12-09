@@ -121,8 +121,8 @@ export default function LobbyRoom({ lobby, onLeave }: Props) {
 
       <p className="dash__copy">
         pick your hero, then press ready to pay the buy-in. each of the 5 rounds you build and upgrade your base,
-        train an army, then raid your opponent while they raid you — at the same time. the deeper, faster raid wins
-        the crown. most crowns after 5 rounds takes the pot.
+        train an army, then raid your opponent while they raid you — at the same time. fell their Omega Core (or
+        wreck more, faster) to win the crown — and wall in your own, because your hero guards it while you're away. most crowns after 5 rounds takes the pot.
       </p>
 
       {me && open && (

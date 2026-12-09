@@ -13,7 +13,7 @@ import {
   type GameState,
 } from '../src/domain/engine.ts';
 import { compareRaids, createSim, resolveBattle, runTo, type Building } from '../src/domain/battle.ts';
-import { BATTLE_TICKS, GAME_ROUNDS, START_CREDITS, TICK_MS, TIMERS, WIN_BONUS } from '../src/shared/siege.ts';
+import { BATTLE_TICKS, GAME_ROUNDS, START_CREDITS, TICK_MS, TIMERS, WIN_BONUS, canDrop } from '../src/shared/siege.ts';
 
 const T0 = 1_000_000;
 
@@ -45,46 +45,52 @@ test('a new siege: starter base, credits, a build phase on a timer', () => {
   assert.equal(s.deadline, T0 + TIMERS.firstBuild);
   const a = s.players.a!;
   assert.equal(a.credits, START_CREDITS);
-  assert.deepEqual(a.base.map((b) => b.kind).sort(), ['cannon', 'core', 'hangar', 'mine']);
+  assert.deepEqual([...new Set(a.base.map((b) => b.kind))].sort(), ['cannon', 'core', 'hangar', 'mine', 'wall']);
+  // The great hall starts behind a ring of Barriers.
+  assert.equal(a.base.filter((b) => b.kind === 'wall').length, 28);
+  assert.equal(s.v, 2);
   assert.throws(() => newGame([{ id: 'a', name: 'A', hero: 'sun' }], T0), EngineError);
 });
 
 test('building: placement rules, limits, upgrades gated by the core, selling', () => {
   let s = game();
   // Sun Regent: 20% off.
-  s = act(s, 'a', { t: 'place', kind: 'cannon', x: 2, y: 2 }, T0);
-  assert.equal(s.players.a!.credits, START_CREDITS - 176);
-  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 2, y: 2 }, T0), /taken/);
-  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 0, y: 5 }, T0), /inside the base/);
-  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 7, y: 8 }, T0), /taken/); // the 2×2 core
-  // Core level 1 allows 2 cannons: the starter one plus this one.
-  assert.throws(() => act(s, 'a', { t: 'place', kind: 'cannon', x: 3, y: 2 }, T0), /Omega Core/);
+  s = act(s, 'a', { t: 'place', kind: 'cannon', x: 4, y: 4 }, T0);
+  s = act(s, 'a', { t: 'place', kind: 'cannon', x: 22, y: 4 }, T0);
+  assert.equal(s.players.a!.credits, START_CREDITS - 2 * 176);
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 5, y: 5 }, T0), /taken/); // overlaps the 2×2 cannon
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 1, y: 5 }, T0), /inside the base/);
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'mine', x: 14, y: 14 }, T0), /taken/); // the 4×4 core
+  // Core level 1 allows 3 cannons: the starter one plus these two.
+  assert.throws(() => act(s, 'a', { t: 'place', kind: 'cannon', x: 4, y: 22 }, T0), /Omega Core/);
   const cannon = s.players.a!.base.find((b) => b.kind === 'cannon')!;
   assert.throws(() => act(s, 'a', { t: 'upgrade', id: cannon.id }, T0), /Omega Core first/);
   const core = s.players.a!.base.find((b) => b.kind === 'core')!;
   s = act(s, 'a', { t: 'upgrade', id: core.id }, T0);
   s = act(s, 'a', { t: 'upgrade', id: cannon.id }, T0);
   assert.equal(s.players.a!.base.find((b) => b.id === cannon.id)!.level, 2);
+  const cost2 = 176 + 320;
   assert.throws(() => act(s, 'a', { t: 'sell', id: core.id }, T0), /cannot be sold/);
   const before = s.players.a!.credits;
   s = act(s, 'a', { t: 'sell', id: cannon.id }, T0);
-  assert.equal(s.players.a!.credits, before + Math.floor((176 + 304) * 0.5));
+  assert.equal(s.players.a!.credits, before + Math.floor(cost2 * 0.5));
   // Moving is free and checks the spot.
-  s = act(s, 'a', { t: 'move', id: core.id, x: 2, y: 12 }, T0);
-  assert.deepEqual([s.players.a!.base.find((b) => b.id === core.id)!.x, s.players.a!.base.find((b) => b.id === core.id)!.y], [2, 12]);
-  assert.throws(() => act(s, 'a', { t: 'move', id: core.id, x: 13, y: 13 }, T0), /inside the base/);
+  s = act(s, 'a', { t: 'move', id: core.id, x: 3, y: 9 }, T0);
+  assert.deepEqual([s.players.a!.base.find((b) => b.id === core.id)!.x, s.players.a!.base.find((b) => b.id === core.id)!.y], [3, 9]);
+  assert.throws(() => act(s, 'a', { t: 'move', id: core.id, x: 22, y: 22 }, T0), /inside the base/);
 });
 
 test('training fills hangar space; untraining refunds', () => {
   let s = game();
   const a = s.players.a!;
-  assert.equal(capacity(a), 10);
+  assert.equal(capacity(a), 12);
   s = act(s, 'a', { t: 'train', unit: 'titan', n: 2 }, T0);
-  assert.equal(armySpace(s.players.a!.army), 10);
+  s = act(s, 'a', { t: 'train', unit: 'ram', n: 1 }, T0);
+  assert.equal(armySpace(s.players.a!.army), 12);
   assert.throws(() => act(s, 'a', { t: 'train', unit: 'trooper', n: 1 }, T0), /hangar space/);
   s = act(s, 'a', { t: 'untrain', unit: 'titan', n: 1 }, T0);
-  assert.equal(s.players.a!.credits, START_CREDITS - 120);
-  assert.equal(capacity({ base: s.players.a!.base, hero: 'micro' }), 15);
+  assert.equal(s.players.a!.credits, START_CREDITS - 120 - 50);
+  assert.equal(capacity({ base: s.players.a!.base, hero: 'micro' }), 17);
 });
 
 test('all ready → battle; two players raid each other at the same time', () => {
@@ -120,26 +126,29 @@ test('round-robin pairings; the odd player out raids Baron Dread', () => {
   assert.equal(s.raids.find((r) => r.defender === DREAD)!.base.length, dreadBase(1).length);
 });
 
-test('drops: outer ring only, from the army, hero once, stamped with the raid clock', () => {
+test('drops: open ground only, from the army, hero once, stamped with the raid clock', () => {
   let s = game();
   s = act(s, 'a', { t: 'train', unit: 'trooper', n: 4 }, T0);
   s = toBattle(s, T0 + 1000);
-  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 5, y: 5, n: 1 }, T0 + 1000), /outer ring/);
+  // Next to the starter mine at (6,6): not allowed. Open ground inside the base is fine.
+  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 5, y: 7, n: 1 }, T0 + 1000), /open ground/);
+  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 28, y: 3, n: 1 }, T0 + 1000), /open ground/);
+  assert.ok(canDrop(s.raids[0]!.base, 22, 22));
   assert.throws(() => act(s, 'a', { t: 'drop', unit: 'ranger', x: 0, y: 0, n: 1 }, T0 + 1000), /left/);
   s = act(s, 'a', { t: 'drop', unit: 'trooper', x: 0, y: 3, n: 3 }, T0 + 1000 + 25 * TICK_MS);
   const raid = s.raids.find((r) => r.attacker === 'a')!;
   assert.equal(raid.army.trooper, 1);
   assert.deepEqual(raid.drops[0], { tick: 26, unit: 'trooper', x: 0, y: 3, n: 3 });
-  s = act(s, 'a', { t: 'drop', unit: 'hero', x: 15, y: 15, n: 1 }, T0 + 1000);
-  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'hero', x: 15, y: 14, n: 1 }, T0 + 1000), /already/);
+  s = act(s, 'a', { t: 'drop', unit: 'hero', x: 27, y: 27, n: 1 }, T0 + 1000);
+  assert.throws(() => act(s, 'a', { t: 'drop', unit: 'hero', x: 27, y: 26, n: 1 }, T0 + 1000), /already/);
   assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 0, y: 3, n: 1 }, T0 + 1000 + BATTLE_TICKS * TICK_MS), /over/);
 });
 
 const plainBase = (): Building[] => [
-  { id: 1, kind: 'core', level: 1, x: 7, y: 7 },
-  { id: 2, kind: 'mine', level: 1, x: 4, y: 4 },
-  { id: 3, kind: 'cannon', level: 1, x: 10, y: 7 },
-  { id: 4, kind: 'hangar', level: 1, x: 4, y: 10 },
+  { id: 1, kind: 'core', level: 1, x: 12, y: 12 },
+  { id: 2, kind: 'mine', level: 1, x: 7, y: 7 },
+  { id: 3, kind: 'cannon', level: 1, x: 17, y: 13 },
+  { id: 4, kind: 'hangar', level: 1, x: 6, y: 18 },
 ];
 
 test('battle sim: deterministic, troops destroy buildings, defenses kill troops', () => {
@@ -148,9 +157,9 @@ test('battle sim: deterministic, troops destroy buildings, defenses kill troops'
     defenderHero: null,
     attackerHero: 'sun' as const,
     drops: [
-      { tick: 1, unit: 'trooper' as const, x: 1, y: 7, n: 5 },
-      { tick: 1, unit: 'hero' as const, x: 1, y: 8, n: 1 },
-      { tick: 5, unit: 'ranger' as const, x: 1, y: 9, n: 5 },
+      { tick: 1, unit: 'trooper' as const, x: 4, y: 12, n: 5 },
+      { tick: 1, unit: 'hero' as const, x: 4, y: 13, n: 1 },
+      { tick: 5, unit: 'ranger' as const, x: 4, y: 14, n: 5 },
     ],
   };
   const r1 = resolveBattle(setup);
@@ -160,29 +169,59 @@ test('battle sim: deterministic, troops destroy buildings, defenses kill troops'
   // Nothing dropped: nothing destroyed.
   assert.deepEqual(resolveBattle({ ...setup, drops: [] }), { destruction: 0, doneTick: 0, coreDown: false });
   // Defenses fire back.
-  const sim = runTo(createSim({ ...setup, drops: [{ tick: 1, unit: 'ranger', x: 15, y: 7, n: 1 }] }));
+  const sim = runTo(createSim({ ...setup, drops: [{ tick: 1, unit: 'ranger', x: 23, y: 13, n: 1 }] }));
   assert.ok(sim.units.every((u) => !u.alive), 'a lone ranger dies');
 });
 
 test('Barriers block the way; Ram Drones open them', () => {
   const walls: Building[] = [];
   let id = 10;
-  for (let x = 6; x <= 9; x++) for (const y of [6, 9]) walls.push({ id: id++, kind: 'wall', level: 3, x, y });
-  for (const y of [7, 8]) for (const x of [6, 9]) walls.push({ id: id++, kind: 'wall', level: 3, x, y });
-  const base: Building[] = [{ id: 1, kind: 'core', level: 1, x: 7, y: 7 }, ...walls];
-  const troopers = [{ tick: 1, unit: 'trooper' as const, x: 1, y: 7, n: 5 }];
+  for (let x = 11; x <= 16; x++) for (const y of [11, 16]) walls.push({ id: id++, kind: 'wall', level: 1, x, y });
+  for (let y = 12; y <= 15; y++) for (const x of [11, 16]) walls.push({ id: id++, kind: 'wall', level: 1, x, y });
+  const base: Building[] = [{ id: 1, kind: 'core', level: 1, x: 12, y: 12 }, ...walls];
+  const troopers = [
+    { tick: 1, unit: 'trooper' as const, x: 6, y: 13, n: 5 },
+    { tick: 1, unit: 'trooper' as const, x: 6, y: 14, n: 5 },
+  ];
   const slow = resolveBattle({ base, defenderHero: null, attackerHero: 'sun', drops: troopers });
   const rammed = resolveBattle({
     base,
     defenderHero: null,
     attackerHero: 'sun',
-    drops: [{ tick: 1, unit: 'ram', x: 1, y: 7, n: 2 }, ...troopers],
+    drops: [{ tick: 1, unit: 'ram', x: 6, y: 13, n: 2 }, ...troopers],
   });
   assert.equal(rammed.destruction, 100);
   assert.ok(slow.destruction < 100 || rammed.doneTick < slow.doneTick, 'rams make it faster');
 });
 
-test('duel winner: deeper raid wins; at equal destruction the faster one wins', () => {
+test('the defending hero fights raiders on its own base', () => {
+  const setup = {
+    base: plainBase().filter((b) => b.kind !== 'cannon'),
+    defenderHero: null,
+    attackerHero: 'sun' as const,
+    drops: [{ tick: 1, unit: 'trooper' as const, x: 18, y: 18, n: 5 }],
+  };
+  const unguarded = runTo(createSim(setup));
+  const guarded = runTo(createSim({ ...setup, defenderHero: 'rust' }));
+  assert.ok(guarded.guard, 'the guard is posted');
+  const alive = (sim: typeof guarded) => sim.units.filter((u) => u.alive).length;
+  assert.ok(alive(guarded) < alive(unguarded) || guarded.destruction < unguarded.destruction, 'the guard makes the raid harder');
+  assert.ok(guarded.guard!.hp < guarded.guard!.maxHp, 'troops fight back');
+});
+
+test('Spark Traps are hidden, go off once and hurt troops nearby', () => {
+  const base: Building[] = [...plainBase(), { id: 9, kind: 'trap', level: 1, x: 5, y: 15 }];
+  const drops = [{ tick: 1, unit: 'trooper' as const, x: 5, y: 13, n: 3 }];
+  const sim = runTo(createSim({ base, defenderHero: null, attackerHero: 'sun', drops }), 80);
+  const trap = sim.buildings.find((b) => b.kind === 'trap')!;
+  assert.equal(trap.alive, false);
+  assert.ok(sim.units.some((u) => u.hp < u.maxHp), 'the blast hurt someone');
+  assert.equal(sim.total, 4, 'traps do not count toward destruction');
+  assert.ok(canDrop(base, 5, 15), 'traps do not block drops');
+});
+
+test('duel winner: felling the core first, then deeper raid, then the faster one', () => {
+  assert.equal(compareRaids({ destruction: 40, doneTick: 400, coreDown: true }, { destruction: 90, doneTick: 100, coreDown: false }), 1);
   assert.equal(compareRaids({ destruction: 80, doneTick: 400, coreDown: true }, { destruction: 60, doneTick: 100, coreDown: false }), 1);
   assert.equal(compareRaids({ destruction: 100, doneTick: 300, coreDown: true }, { destruction: 100, doneTick: 250, coreDown: true }), -1);
   assert.equal(compareRaids({ destruction: 0, doneTick: 0, coreDown: false }, { destruction: 0, doneTick: 0, coreDown: false }), 0);

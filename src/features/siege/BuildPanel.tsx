@@ -35,15 +35,17 @@ interface Props {
   play: (a: Action) => void;
 }
 
-const SHOP: BuildingKind[] = ['mine', 'cannon', 'coil', 'lance', 'wall', 'hangar'];
+const SHOP: BuildingKind[] = ['wall', 'cannon', 'lance', 'coil', 'mortar', 'trap', 'mine', 'hangar'];
 
 export const cr = (n: number) => `₡${n.toLocaleString('en-US')}`;
 
 function statLine(kind: BuildingKind, level: number): string {
   const def = BUILDINGS[kind];
   const l = def.levels[level - 1]!;
-  const bits = [`${l.hp} hp`];
-  if (l.damage) bits.push(`${l.damage} dmg`, `range ${(def.range! / 1000).toFixed(1)}`);
+  const bits = kind === 'trap' ? [] : [`${l.hp} hp`];
+  if (l.damage) bits.push(`${l.damage} dmg`);
+  if (l.damage && def.range) bits.push(`range ${(def.range / 1000).toFixed(0)}${def.minRange ? ` (blind < ${def.minRange / 1000})` : ''}`);
+  if (def.trigger) bits.push('hidden, single use');
   if (def.splash) bits.push('splash');
   if (l.income) bits.push(`+${cr(l.income)}/round`);
   if (l.capacity) bits.push(`${l.capacity} army space`);
@@ -188,7 +190,7 @@ export default function BuildPanel({ board, me, tool, setTool, selected, setSele
               );
             })}
           </ul>
-          <p className="sg-fine">Omega Core level {cl} sets how many of each you can build and how far they upgrade.</p>
+          <p className="sg-fine">Omega Core level {cl} sets how many of each you can build and how far they upgrade. If your core falls in a raid, you lose the duel — wall it in.</p>
         </>
       )}
 

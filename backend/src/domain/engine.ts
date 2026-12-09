@@ -31,8 +31,8 @@ import {
   WIN_BONUS,
   buildCost,
   heroMods,
+  canDrop,
   inBuildArea,
-  inDropZone,
   type BuildingKind,
   type HeroId,
   type TroopKind,
@@ -49,6 +49,9 @@ const fail = (message: string): never => {
 
 /** Baron Dread's outpost: the odd player out raids it. */
 export const DREAD = 'dread';
+
+/** Bumped when the field or rules change shape; older live games are wound up. */
+export const SIEGE_VERSION = 2;
 
 // ---------------------------------------------------------------- state
 
@@ -108,6 +111,8 @@ export interface LogLine {
 
 export interface GameState {
   kind: 'siege';
+  /** Rules version (see SIEGE_VERSION). */
+  v?: number;
   phase: Phase;
   round: number;
   rounds: number;
@@ -210,41 +215,56 @@ export function pairings(order: string[], round: number): [string, string][] {
   return pairs;
 }
 
+/** Lay a Barrier ring around a rect [x0..x1] × [y0..y1] (inclusive, tile coords). */
+function ring(add: (kind: BuildingKind, x: number, y: number, level?: number) => void, x0: number, y0: number, x1: number, y1: number, level?: number) {
+  for (let x = x0; x <= x1; x++) {
+    add('wall', x, y0, level);
+    add('wall', x, y1, level);
+  }
+  for (let y = y0 + 1; y < y1; y++) {
+    add('wall', x0, y, level);
+    add('wall', x1, y, level);
+  }
+}
+
 /** Baron Dread's outpost, tougher every round. */
 export function dreadBase(round: number): Building[] {
   const lvl = Math.min(MAX_LEVEL, 1 + Math.floor((round - 1) / 3));
   const base: Building[] = [];
   let id = 1;
-  const add = (kind: BuildingKind, x: number, y: number, level = lvl) => base.push({ id: id++, kind, level, x, y });
-  add('core', 7, 7);
-  add('cannon', 5, 5);
-  add('cannon', 10, 10);
-  if (round >= 3) add('coil', 10, 5);
-  if (round >= 4) add('lance', 5, 10);
-  add('mine', 3, 3, 1);
-  add('mine', 12, 12, 1);
-  add('hangar', 12, 3, 1);
-  // A Barrier ring around the core, a level behind the rest.
-  const wl = Math.max(1, lvl - 1);
-  for (let x = 6; x <= 9; x++) {
-    add('wall', x, 6, wl);
-    add('wall', x, 9, wl);
-  }
-  for (const y of [7, 8]) {
-    add('wall', 6, y, wl);
-    add('wall', 9, y, wl);
-  }
+  const add = (kind: BuildingKind, x: number, y: number, level = lvl) => {
+    base.push({ id: id++, kind, level, x, y });
+  };
+  add('core', 12, 12);
+  add('cannon', 8, 12);
+  add('cannon', 18, 14);
+  if (round >= 2) add('cannon', 13, 18);
+  if (round >= 3) add('coil', 13, 8);
+  if (round >= 3) add('lance', 18, 9);
+  if (round >= 4) add('mortar', 8, 17);
+  add('mine', 5, 5, 1);
+  add('mine', 21, 21, 1);
+  add('mine', 21, 5, 1);
+  add('hangar', 5, 20, 1);
+  // A Barrier ring hugging the core, a level behind the rest.
+  ring(add, 11, 11, 16, 16, Math.max(1, lvl - 1));
+  if (round >= 2) add('trap', 14, 21, 1);
   return base;
 }
 
 function starterBase(): { base: Building[]; nextId: number } {
-  const base: Building[] = [
-    { id: 1, kind: 'core', level: 1, x: 7, y: 7 },
-    { id: 2, kind: 'mine', level: 1, x: 4, y: 4 },
-    { id: 3, kind: 'cannon', level: 1, x: 10, y: 7 },
-    { id: 4, kind: 'hangar', level: 1, x: 4, y: 10 },
-  ];
-  return { base, nextId: 5 };
+  const base: Building[] = [];
+  let id = 1;
+  const add = (kind: BuildingKind, x: number, y: number, level = 1) => {
+    base.push({ id: id++, kind, level, x, y });
+  };
+  add('core', 12, 12);
+  add('mine', 6, 6);
+  add('cannon', 19, 12);
+  add('hangar', 5, 19);
+  // Free starter Barriers: a ring around the great hall.
+  ring(add, 10, 10, 17, 17);
+  return { base, nextId: id };
 }
 
 function setPhase(s: GameState, phase: Phase, now: number, ms: number | null) {
@@ -281,6 +301,7 @@ export function newGame(seats: { id: string; name: string; hero: HeroId }[], now
   }
   const s: GameState = {
     kind: 'siege',
+    v: SIEGE_VERSION,
     phase: 'build',
     round: 1,
     rounds: GAME_ROUNDS,
@@ -349,7 +370,7 @@ function resolveRound(s: GameState, now: number) {
   for (const d of s.duels) {
     const ra = raidOf(d.a).result!;
     if (d.b === DREAD) {
-      d.winner = ra.destruction >= DREAD_WIN_AT ? d.a : null;
+      d.winner = ra.destruction >= DREAD_WIN_AT || ra.coreDown ? d.a : null;
     } else {
       const c = compareRaids(ra, raidOf(d.b).result!);
       d.winner = c === 1 ? d.a : c === -1 ? d.b : null;
@@ -358,7 +379,8 @@ function resolveRound(s: GameState, now: number) {
       const w = s.players[d.winner]!;
       w.crowns += 1;
       w.credits += WIN_BONUS;
-      log(s, 'crown', `${w.name} wins the duel against ${nameOf(s, d.winner === d.a ? d.b : d.a)} (${ra.destruction}% vs ${d.b === DREAD ? `${DREAD_WIN_AT}% needed` : `${raidOf(d.b).result!.destruction}%`}).`);
+      const fell = (id: string) => (s.raids.find((r) => r.attacker === id)?.result?.coreDown ? ' — Omega Core destroyed!' : '');
+      log(s, 'crown', `${w.name} wins the duel${fell(d.winner)} vs ${nameOf(s, d.winner === d.a ? d.b : d.a)} (${ra.destruction}% vs ${d.b === DREAD ? `${DREAD_WIN_AT}% needed` : `${raidOf(d.b).result!.destruction}%`}).`);
     } else {
       log(s, 'crown', d.b === DREAD ? `${nameOf(s, d.a)} fails to take Baron Dread's outpost (${ra.destruction}%).` : `${nameOf(s, d.a)} and ${nameOf(s, d.b)} draw.`);
     }
@@ -414,7 +436,7 @@ export function act(prev: GameState, playerId: string, action: Action, now: numb
     const raid = s.raids.find((r) => r.attacker === me.id) ?? fail('you have no raid this round');
     const tick = raidTick(s, now);
     if (tick >= BATTLE_TICKS) fail('the raid is over');
-    if (!inDropZone(action.x, action.y)) fail('drop troops on the outer ring');
+    if (!canDrop(raid.base, action.x, action.y)) fail('drop troops on open ground, not right next to a building');
     if (action.unit === 'hero') {
       if (!raid.heroReady) fail('your hero is already in the fight');
       raid.heroReady = false;
