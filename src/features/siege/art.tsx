@@ -1,4 +1,5 @@
 import { memo, type ReactNode } from 'react';
+import { TROOP_RIGS } from './troops';
 import type { BuildingKind, TroopKind } from '../../../backend/src/shared/siege';
 
 /*
@@ -61,7 +62,17 @@ function Box({ x = 0, y = 0, a, h, c, top, children }: { x?: number; y?: number;
     <g stroke={INK} strokeWidth={SW} strokeLinejoin="round">
       <polygon points={pts([[x - a, y - h], [x, y + b - h], [x, y + b], [x - a, y]])} fill={shade(c, -0.18)} />
       <polygon points={pts([[x, y + b - h], [x + a, y - h], [x + a, y], [x, y + b]])} fill={shade(c, -0.38)} />
+      {h > 6 && (
+        <g stroke="none">
+          {/* ambient occlusion: the walls darken toward the ground */}
+          <polygon points={pts([[x - a, y - h * 0.32], [x, y + b - h * 0.32], [x, y + b], [x - a, y]])} fill="rgba(0,0,0,0.1)" />
+          <polygon points={pts([[x, y + b - h * 0.32], [x + a, y - h * 0.32], [x + a, y], [x, y + b]])} fill="rgba(0,0,0,0.12)" />
+        </g>
+      )}
       <polygon points={pts([[x, y - b - h], [x + a, y - h], [x, y + b - h], [x - a, y - h]])} fill={top ?? shade(c, 0.12)} />
+      {/* rim light along the lit front edges of the top */}
+      <polyline points={pts([[x - a + 1.2, y - h + 0.3], [x, y + b - h - 0.9], [x + a - 1.2, y - h + 0.3]])} fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth={1} />
+      <line x1={x - a} y1={y - h + 0.8} x2={x - a} y2={y - 0.8} stroke="rgba(255,255,255,0.28)" strokeWidth={1} />
       {children}
     </g>
   );
@@ -75,7 +86,13 @@ function Cyl({ x = 0, y = 0, r, h, c, cap = true }: { x?: number; y?: number; r:
       <path d={`M${x - r},${y - h} V${y} A${r},${ry} 0 0 0 ${x + r},${y} V${y - h} Z`} fill={shade(c, -0.2)} />
       <path d={`M${x - r * 0.55},${y - h} V${y + ry * 0.82} `} stroke="rgba(255,255,255,0.28)" strokeWidth={r * 0.35} fill="none" />
       <path d={`M${x + r * 0.55},${y - h} V${y + ry * 0.82}`} stroke="rgba(0,0,0,0.22)" strokeWidth={r * 0.4} fill="none" />
-      {cap && <ellipse cx={x} cy={y - h} rx={r} ry={ry} fill={shade(c, 0.12)} />}
+      {h > 8 && <path d={`M${x - r},${y - h * 0.3} V${y} A${r},${ry} 0 0 0 ${x + r},${y} V${y - h * 0.3} A${r},${ry} 0 0 1 ${x - r},${y - h * 0.3} Z`} fill="rgba(0,0,0,0.12)" stroke="none" />}
+      {cap && (
+        <>
+          <ellipse cx={x} cy={y - h} rx={r} ry={ry} fill={shade(c, 0.12)} />
+          <path d={`M${x - r * 0.8},${y - h - ry * 0.35} A${r * 0.85},${ry * 0.7} 0 0 1 ${x + r * 0.3},${y - h - ry * 0.75}`} fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth={Math.max(0.8, r * 0.08)} strokeLinecap="round" />
+        </>
+      )}
     </g>
   );
 }
@@ -85,12 +102,19 @@ function Cone({ x, y, r, h, c }: { x: number; y: number; r: number; h: number; c
     <g stroke={INK} strokeWidth={SW} strokeLinejoin="round">
       <path d={`M${x - r},${y} L${x},${y - h} L${x + r},${y} A${r},${r / 2} 0 0 1 ${x - r},${y} Z`} fill={c} />
       <path d={`M${x},${y - h} L${x + r},${y} A${r},${r / 2} 0 0 1 ${x},${y + r / 2} Z`} fill="rgba(0,0,0,0.22)" stroke="none" />
+      <path d={`M${x - 0.6},${y - h + 2} L${x - r * 0.62},${y + r * 0.06}`} stroke="rgba(255,255,255,0.45)" strokeWidth={Math.max(1, r * 0.16)} strokeLinecap="round" />
     </g>
   );
 }
 
 function Shadow({ rx = 46, ry = 23, dx = 5 }: { rx?: number; ry?: number; dx?: number }) {
-  return <ellipse cx={dx} cy={4} rx={rx} ry={ry} fill="rgba(23,23,23,0.28)" />;
+  return (
+    <g>
+      <ellipse cx={dx + 2} cy={5} rx={rx * 1.08} ry={ry * 1.08} fill="rgba(23,23,23,0.14)" />
+      <ellipse cx={dx} cy={4} rx={rx} ry={ry} fill="rgba(23,23,23,0.24)" />
+      <ellipse cx={dx - 2} cy={3} rx={rx * 0.78} ry={ry * 0.74} fill="rgba(23,23,23,0.1)" />
+    </g>
+  );
 }
 
 const STONE = '#9a917c';
@@ -658,221 +682,10 @@ export const BuildingArt = memo(function BuildingArt({
   );
 });
 
-// ------------------------------------------------------------------ troops
-
-function Trooper() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={10} ry={4} fill="rgba(23,23,23,0.3)" />
-      <rect x={-5} y={-12} width={4} height={12} rx={1.5} fill="#3b2a1a" stroke={INK} strokeWidth={1} />
-      <rect x={1} y={-12} width={4} height={12} rx={1.5} fill="#3b2a1a" stroke={INK} strokeWidth={1} />
-      <rect x={-7} y={-28} width={14} height={17} rx={3} fill="#c0392b" stroke={INK} strokeWidth={1.2} />
-      <rect x={-7} y={-16} width={14} height={3} fill="#5d4037" />
-      <circle cx={0} cy={-33} r={6} fill="#f1c27d" stroke={INK} strokeWidth={1.2} />
-      <path d="M-7,-34 A7,7 0 0 1 7,-34 L8,-32 L-8,-32 Z" fill="#9aa0a6" stroke={INK} strokeWidth={1.2} />
-      <line x1={7} y1={-20} x2={17} y2={-37} stroke="#dfe3e6" strokeWidth={2.5} strokeLinecap="round" />
-      <line x1={5} y1={-22} x2={10} y2={-18} stroke="#5d4037" strokeWidth={2.5} />
-      <circle cx={-8} cy={-20} r={7} fill="#8d6e63" stroke={INK} strokeWidth={1.2} />
-      <circle cx={-8} cy={-20} r={2.2} fill="#e0b400" />
-    </>
-  );
-}
-
-function Ranger() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={9} ry={3.6} fill="rgba(23,23,23,0.3)" />
-      <rect x={-4} y={-10} width={3} height={10} fill="#3b2a1a" />
-      <rect x={1} y={-10} width={3} height={10} fill="#3b2a1a" />
-      <rect x={-10} y={-30} width={4} height={14} rx={1} fill="#8b5a2b" stroke={INK} strokeWidth={1} transform="rotate(-15 -8 -23)" />
-      <path d="M-7,-9 L-5,-30 L5,-30 L7,-9 Z" fill="#2e7d32" stroke={INK} strokeWidth={1.2} strokeLinejoin="round" />
-      <circle cx={0} cy={-33} r={5.5} fill="#f1c27d" stroke={INK} strokeWidth={1.2} />
-      <path d="M-7,-30 Q-7,-42 0,-42 Q7,-42 7,-30 L4,-31 Q4,-38 0,-38 Q-4,-38 -4,-31 Z" fill="#1b5e20" stroke={INK} strokeWidth={1.1} />
-      <path d="M9,-38 Q18,-24 9,-10" fill="none" stroke="#8b5a2b" strokeWidth={2.4} />
-      <line x1={9} y1={-38} x2={9} y2={-10} stroke="#fffdf2" strokeWidth={0.7} />
-      <line x1={4} y1={-24} x2={16} y2={-24} stroke={INK} strokeWidth={1.4} />
-    </>
-  );
-}
-
-function Ram() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={11} ry={4} fill="rgba(23,23,23,0.3)" />
-      <line x1={0} y1={-22} x2={0} y2={-30} stroke={INK} strokeWidth={1.6} />
-      <g className="sg-art-prop" style={{ transformOrigin: '0px -31px' }}>
-        <ellipse cx={0} cy={-31} rx={13} ry={2.2} fill="#cfd3da" stroke={INK} strokeWidth={1} />
-      </g>
-      <ellipse cx={0} cy={-13} rx={12} ry={9} fill="#8d5524" stroke={INK} strokeWidth={1.3} />
-      <path d="M-7,-20 V-6 M7,-20 V-6" stroke="#4b5058" strokeWidth={2.4} />
-      <ellipse cx={-4} cy={-16} rx={3} ry={2} fill="rgba(255,255,255,0.35)" />
-      <line x1={10} y1={-18} x2={15} y2={-24} stroke={INK} strokeWidth={1.2} />
-      <circle cx={16} cy={-25} r={2.6} fill="#fff500" className="sg-art-spark" />
-    </>
-  );
-}
-
-function Titan() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={15} ry={5} fill="rgba(23,23,23,0.32)" />
-      <rect x={-10} y={-14} width={8} height={14} rx={2} fill="#4b4570" stroke={INK} strokeWidth={1.2} />
-      <rect x={2} y={-14} width={8} height={14} rx={2} fill="#4b4570" stroke={INK} strokeWidth={1.2} />
-      <rect x={-14} y={-36} width={28} height={24} rx={7} fill="#6a5acd" stroke={INK} strokeWidth={1.4} />
-      <path d="M-10,-30 H10 M-10,-22 H10" stroke="#a78bfa" strokeWidth={2} />
-      <circle cx={-17} cy={-30} r={6} fill="#9aa0a6" stroke={INK} strokeWidth={1.2} />
-      <circle cx={17} cy={-30} r={6} fill="#9aa0a6" stroke={INK} strokeWidth={1.2} />
-      <rect x={-21} y={-26} width={7} height={13} rx={3} fill="#6a5acd" stroke={INK} strokeWidth={1.1} />
-      <rect x={14} y={-26} width={7} height={13} rx={3} fill="#6a5acd" stroke={INK} strokeWidth={1.1} />
-      <circle cx={-17.5} cy={-11} r={4.5} fill="#4b5058" stroke={INK} strokeWidth={1.1} />
-      <circle cx={17.5} cy={-11} r={4.5} fill="#4b5058" stroke={INK} strokeWidth={1.1} />
-      <rect x={-6} y={-44} width={12} height={9} rx={3} fill="#4b5058" stroke={INK} strokeWidth={1.2} />
-      <rect x={-4} y={-41} width={8} height={2.5} fill="#ff2e2e" className="sg-art-pulse" />
-    </>
-  );
-}
-
-function Looter() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={9} ry={3.6} fill="rgba(23,23,23,0.3)" />
-      <rect x={-4} y={-10} width={3} height={10} fill="#2b2b2b" />
-      <rect x={1} y={-10} width={3} height={10} fill="#2b2b2b" />
-      {/* loot sack */}
-      <circle cx={-9} cy={-22} r={8} fill="#c8a26b" stroke={INK} strokeWidth={1.2} />
-      <path d="M-12,-29 L-6,-29 L-9,-33 Z" fill="#8b6b47" stroke={INK} strokeWidth={1} />
-      <text x={-9} y={-19} fontSize={8} fontWeight={800} textAnchor="middle" fill="#7a4a1e">₡</text>
-      <path d="M-6,-9 L-4,-27 L5,-27 L7,-9 Z" fill="#37474f" stroke={INK} strokeWidth={1.2} strokeLinejoin="round" />
-      <circle cx={0} cy={-31} r={5} fill="#f1c27d" stroke={INK} strokeWidth={1.2} />
-      <path d="M-6,-30 Q-6,-40 0,-40 Q6,-40 6,-30 L4,-31 Q4,-36 0,-36 Q-4,-36 -4,-31 Z" fill="#263238" stroke={INK} strokeWidth={1} />
-      <rect x={-5} y={-33} width={10} height={2.6} fill="#263238" />
-      <circle cx={2} cy={-31.6} r={0.9} fill="#fff500" />
-      <line x1={6} y1={-18} x2={13} y2={-27} stroke="#9aa0a6" strokeWidth={2.2} strokeLinecap="round" />
-    </>
-  );
-}
-
-function Medic() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={10} ry={4} fill="rgba(23,23,23,0.3)" />
-      <circle cx={0} cy={-20} r={15} fill="rgba(0,200,83,0.18)" className="sg-art-pulse" />
-      <rect x={-5} y={-11} width={4} height={11} rx={1.5} fill="#455a64" stroke={INK} strokeWidth={1} />
-      <rect x={1} y={-11} width={4} height={11} rx={1.5} fill="#455a64" stroke={INK} strokeWidth={1} />
-      <rect x={-12} y={-27} width={8} height={11} rx={2} fill="#eceff1" stroke={INK} strokeWidth={1} />
-      <path d="M-8,-25 V-18 M-11.5,-21.5 H-4.5" stroke="#ff2e2e" strokeWidth={2.2} />
-      <rect x={-7} y={-28} width={14} height={18} rx={3} fill="#fffdf2" stroke={INK} strokeWidth={1.2} />
-      <path d="M0,-25 V-17 M-4,-21 H4" stroke="#ff2e2e" strokeWidth={2.6} />
-      <circle cx={0} cy={-33} r={6} fill="#f1c27d" stroke={INK} strokeWidth={1.2} />
-      <path d="M-6,-35 Q0,-41 6,-35 Z" fill="#fffdf2" stroke={INK} strokeWidth={1} />
-      <line x1={10} y1={-4} x2={10} y2={-38} stroke="#8b6b47" strokeWidth={2.2} />
-      <circle cx={10} cy={-40} r={3.6} fill="#69f0ae" stroke={INK} strokeWidth={1} className="sg-art-pulse" />
-    </>
-  );
-}
-
-function Wasp() {
-  return (
-    <>
-      {/* shadow stays on the ground; the wasp hovers well above it */}
-      <ellipse cx={0} cy={0} rx={9} ry={3} fill="rgba(23,23,23,0.22)" />
-      <g className="sg-art-bob">
-        <g className="sg-art-wing" style={{ transformOrigin: '-2px -34px' }}>
-          <ellipse cx={-9} cy={-40} rx={9} ry={4} fill="rgba(220,240,255,0.85)" stroke={INK} strokeWidth={0.9} transform="rotate(-25 -9 -40)" />
-        </g>
-        <g className="sg-art-wing sg-art-wing--b" style={{ transformOrigin: '2px -34px' }}>
-          <ellipse cx={8} cy={-41} rx={9} ry={4} fill="rgba(220,240,255,0.85)" stroke={INK} strokeWidth={0.9} transform="rotate(25 8 -41)" />
-        </g>
-        <ellipse cx={6} cy={-28} rx={10} ry={6.5} fill="#ffc400" stroke={INK} strokeWidth={1.2} />
-        <path d="M3,-34 Q5,-28 3,-22 M9,-34 Q11,-28 9,-22" stroke={INK} strokeWidth={2.4} fill="none" />
-        <polygon points="15,-28 21,-26 15,-25" fill={INK} />
-        <circle cx={-6} cy={-31} r={6.5} fill="#3b3b48" stroke={INK} strokeWidth={1.2} />
-        <circle cx={-8.5} cy={-32} r={2} fill="#ff2e2e" />
-        <circle cx={-4.5} cy={-33} r={2} fill="#ff2e2e" />
-        <line x1={-8} y1={-37} x2={-12} y2={-43} stroke={INK} strokeWidth={1} />
-        <line x1={-4} y1={-37} x2={-3} y2={-44} stroke={INK} strokeWidth={1} />
-      </g>
-    </>
-  );
-}
-
-function Marksman() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={9} ry={3.6} fill="rgba(23,23,23,0.3)" />
-      <rect x={-4} y={-11} width={3} height={11} fill="#3e2723" />
-      <rect x={1} y={-11} width={3} height={11} fill="#3e2723" />
-      <path d="M-7,-10 L-6,-29 L6,-29 L7,-10 Z" fill="#5d6b3a" stroke={INK} strokeWidth={1.2} strokeLinejoin="round" />
-      <path d="M-6,-24 L6,-16" stroke="#3e4a24" strokeWidth={2} />
-      <circle cx={0} cy={-33} r={5.5} fill="#f1c27d" stroke={INK} strokeWidth={1.2} />
-      <path d="M-7,-33 Q-6,-41 0,-41 Q7,-41 8,-33 L10,-32 L-8,-32 Z" fill="#4e5b2e" stroke={INK} strokeWidth={1} />
-      {/* long rifle with scope */}
-      <line x1={-8} y1={-20} x2={22} y2={-29} stroke={INK} strokeWidth={3.4} strokeLinecap="round" />
-      <line x1={-8} y1={-20} x2={22} y2={-29} stroke="#6d4c41" strokeWidth={1.8} strokeLinecap="round" />
-      <rect x={2} y={-29} width={9} height={3.4} rx={1.4} fill="#263238" stroke={INK} strokeWidth={0.8} transform="rotate(-17 6 -27)" />
-      <circle cx={13} cy={-29.6} r={1.2} fill="#ff2e2e" className="sg-art-pulse" />
-    </>
-  );
-}
-
-function Bulwark() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={13} ry={4.6} fill="rgba(23,23,23,0.32)" />
-      <rect x={-7} y={-13} width={6} height={13} rx={2} fill="#37474f" stroke={INK} strokeWidth={1.1} />
-      <rect x={1} y={-13} width={6} height={13} rx={2} fill="#37474f" stroke={INK} strokeWidth={1.1} />
-      <rect x={-10} y={-32} width={18} height={21} rx={4} fill="#8d6e63" stroke={INK} strokeWidth={1.2} />
-      <circle cx={-1} cy={-37} r={6} fill="#f1c27d" stroke={INK} strokeWidth={1.2} />
-      <path d="M-8,-37 A7,7 0 0 1 6,-37 L7,-34 L-9,-34 Z" fill="#9aa0a6" stroke={INK} strokeWidth={1.1} />
-      <line x1={-1} y1={-44} x2={-1} y2={-48} stroke="#ff2e2e" strokeWidth={2.4} strokeLinecap="round" />
-      {/* the tower shield */}
-      <path d="M4,-38 L18,-34 L18,-8 Q11,0 4,-4 Z" fill="#b0bec5" stroke={INK} strokeWidth={1.4} strokeLinejoin="round" />
-      <path d="M7,-33 L15,-31 L15,-10 Q11,-5 7,-7 Z" fill="#e0b400" stroke={INK} strokeWidth={0.9} />
-      <path d="M11,-28 V-12 M8,-21 H14" stroke="#7a4a1e" strokeWidth={2} />
-    </>
-  );
-}
-
-function Blimp() {
-  return (
-    <>
-      <ellipse cx={0} cy={0} rx={13} ry={4} fill="rgba(23,23,23,0.2)" />
-      <g className="sg-art-bob">
-        {/* envelope */}
-        <ellipse cx={0} cy={-36} rx={19} ry={9} fill="#9e9e9e" stroke={INK} strokeWidth={1.3} />
-        <path d="M-19,-36 Q0,-30 19,-36" fill="none" stroke="#7b7b7b" strokeWidth={1.4} />
-        <ellipse cx={-6} cy={-40} rx={8} ry={3} fill="#ffffff" opacity={0.35} />
-        <path d="M-6,-45 Q0,-36 -6,-27 M6,-45 Q12,-36 6,-27" fill="none" stroke="#ff5722" strokeWidth={1.6} />
-        <polygon points="17,-38 24,-44 24,-31 17,-34" fill="#ff5722" stroke={INK} strokeWidth={1} />
-        {/* gondola and bomb */}
-        <line x1={-5} y1={-28} x2={-4} y2={-23} stroke={INK} strokeWidth={1} />
-        <line x1={5} y1={-28} x2={4} y2={-23} stroke={INK} strokeWidth={1} />
-        <rect x={-7} y={-23} width={14} height={6} rx={2} fill="#6d4c41" stroke={INK} strokeWidth={1.1} />
-        <circle cx={0} cy={-13} r={3.6} fill="#263238" stroke={INK} strokeWidth={1} />
-        <line x1={0} y1={-17} x2={2} y2={-19} stroke="#ffb020" strokeWidth={1.2} />
-        <g className="sg-art-prop" style={{ transformOrigin: '-21px -36px' }}>
-          <ellipse cx={-21} cy={-36} rx={1.5} ry={6} fill="#cfd3da" stroke={INK} strokeWidth={0.8} />
-        </g>
-      </g>
-    </>
-  );
-}
-
-const TROOP_ART: Record<TroopKind, () => ReactNode> = {
-  trooper: Trooper,
-  ranger: Ranger,
-  looter: Looter,
-  ram: Ram,
-  marksman: Marksman,
-  medic: Medic,
-  bulwark: Bulwark,
-  wasp: Wasp,
-  blimp: Blimp,
-  titan: Titan,
-};
+// ------------------------------------------------------------------ troops (rigged, see troops.tsx)
 
 export const TroopArt = memo(function TroopArt({ kind, className = '' }: { kind: TroopKind; className?: string }) {
-  const Art = TROOP_ART[kind];
+  const Art = TROOP_RIGS[kind];
   return (
     <svg viewBox={TROOP_VIEWBOX} className={`sg-tart ${className}`} aria-hidden="true">
       <Art />

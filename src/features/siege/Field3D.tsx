@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type CSSProperties } from 'react';
 import type { Shot, SimBuilding, SimGuard, SimUnit } from '../../../backend/src/domain/battle';
 import type { Building } from '../../../backend/src/domain/engine';
 import {
@@ -8,6 +8,7 @@ import {
   GRID,
   HEROES,
   UNIT,
+  UNITS,
   dropMask,
   inBuildArea,
   isTrap,
@@ -273,8 +274,16 @@ function UnitSprite({ u, hero, tick }: { u: SimUnit; hero: HeroId | null; tick: 
     );
   }
   const walking = !u.hit && (u.px !== u.x || u.py !== u.y);
+  // Standing still with something to hit (or someone to heal): play the attack loop.
+  const attacking = !walking && (u.target !== null || u.blocker !== null || u.kind === 'medic' || u.hit);
+  const spec = UNITS[u.kind];
+  const rig = {
+    ...style,
+    '--walk': `${Math.round(Math.min(820, Math.max(300, 56_000 / spec.speed)))}ms`,
+    '--atk': `${Math.max(340, spec.cooldown * 100)}ms`,
+  } as CSSProperties;
   return (
-    <div className={`sg-sprite sg-sprite--unit sg-sprite--${u.kind} ${walking ? 'sg-walking' : ''} ${u.air ? 'sg-sprite--air' : ''} ${u.slowUntil > tick ? 'sg-chilled' : ''}`} style={style}>
+    <div className={`sg-sprite sg-sprite--unit sg-sprite--${u.kind} ${walking ? 'sg-walking' : ''} ${attacking ? 'sg-attacking' : ''} ${u.air ? 'sg-sprite--air' : ''} ${u.slowUntil > tick ? 'sg-chilled' : ''}`} style={rig}>
       <span className="sg-dust" />
       <span className="sg-spawn">
         <span className="sg-unitshadow" />
@@ -286,7 +295,7 @@ function UnitSprite({ u, hero, tick }: { u: SimUnit; hero: HeroId | null; tick: 
             </span>
           )
         ) : (
-          <span className={`sg-troopfig ${u.hit ? 'sg-swing' : ''} ${u.facingLeft ? 'sg-troopfig--flip' : ''}`}>
+          <span className={`sg-troopfig ${u.facingLeft ? 'sg-troopfig--flip' : ''}`}>
             <TroopArt kind={u.kind} />
           </span>
         )}

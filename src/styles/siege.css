@@ -2340,9 +2340,6 @@ html:has(.dd.sg), body:has(.dd.sg) { overflow: hidden; }
   background: rgba(0, 0, 0, 0.28);
 }
 .sg-sprite--titan .sg-unitshadow { width: calc(var(--t) * 1.1); height: calc(var(--t) * 0.45); }
-.sg-walking .sg-troopfig .sg-tart { animation: sg-walk 340ms ease-in-out infinite; transform-origin: 50% 100%; }
-.sg-sprite--titan.sg-walking .sg-troopfig .sg-tart { animation-duration: 560ms; }
-.sg-sprite--ram.sg-walking .sg-troopfig .sg-tart { animation-duration: 200ms; }
 .sg-walking .sg-herofig__art { animation: sg-herowalk 420ms ease-in-out infinite; }
 @keyframes sg-walk {
   0%, 100% { translate: 0 0; rotate: -4deg; }
@@ -2703,4 +2700,188 @@ html:has(.dd.sg), body:has(.dd.sg) { overflow: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .sg-art-scan, .sg-art-dome, .sg-levelup, .sg-num, .sg-milestone, .sg-sprite--bld { animation: none; }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Troop rigs (troops.tsx): walk cycles and per-troop attacks.        */
+/*  The sprite sets --walk (one full stride) and --atk (attack cycle,  */
+/*  the troop's real cooldown) and toggles .sg-walking/.sg-attacking.  */
+/* ------------------------------------------------------------------ */
+.sg-tart { --walk: 520ms; --atk: 1000ms; }
+.sg-sprite--unit { --walk: 520ms; --atk: 1000ms; }
+
+/* idle: breathe, sway plumes, hover */
+.tp-torso { animation: tp-breathe 1.9s ease-in-out infinite; }
+.tp-head { animation: tp-nod 1.9s ease-in-out infinite; }
+.tp-plume { animation: tp-plume 0.9s ease-in-out infinite alternate; }
+.tp-hover, .tp-fly { animation: tp-hover 1.3s ease-in-out infinite alternate; }
+.tp-ring, .tp-flash { opacity: 0; }
+@keyframes tp-breathe { 50% { transform: scale(1.025, 1.04); } }
+@keyframes tp-nod { 50% { transform: translateY(-0.6px); } }
+@keyframes tp-plume { from { transform: rotate(-10deg); } to { transform: rotate(12deg); } }
+@keyframes tp-hover { from { transform: translateY(0); } to { transform: translateY(-2.2px); } }
+
+/* walking: legs step, arms swing against them, body bobs and leans in */
+.sg-walking .tp-legF { animation: tp-leg calc(var(--walk) / 2) ease-in-out infinite alternate; }
+.sg-walking .tp-legB { animation: tp-leg calc(var(--walk) / 2) ease-in-out infinite alternate-reverse; }
+.sg-walking .tp-armF { animation: tp-arm calc(var(--walk) / 2) ease-in-out infinite alternate-reverse; }
+.sg-walking .tp-armB { animation: tp-arm calc(var(--walk) / 2) ease-in-out infinite alternate; }
+.sg-walking .tp-bob { animation: tp-bob calc(var(--walk) / 4) ease-in-out infinite alternate; }
+.sg-walking .tp-shadow { animation: tp-shadow calc(var(--walk) / 4) ease-in-out infinite alternate; }
+.sg-walking .tp-lean { transform: rotate(6deg); transition: transform 0.18s ease-out; }
+.sg-walking .tp-plume { animation-duration: calc(var(--walk) / 2); }
+.sg-sprite--titan.sg-walking .tp-legF,
+.sg-sprite--titan.sg-walking .tp-legB { animation-name: tp-leg-heavy; }
+.sg-sprite--titan.sg-walking .tp-bob { animation-name: tp-bob-heavy; }
+.sg-sprite--titan.sg-walking .tp-lean { transform: rotate(3deg); }
+.sg-walking .tp-ram { transform: rotate(9deg); transition: transform 0.2s; }
+.sg-walking .tp-sting { transform: rotate(10deg); transition: transform 0.2s; }
+.sg-walking .tp-hover, .sg-walking .tp-fly { animation-duration: 0.5s; }
+@keyframes tp-leg { from { transform: rotate(-32deg); } to { transform: rotate(32deg); } }
+@keyframes tp-leg-heavy { from { transform: rotate(-20deg); } to { transform: rotate(20deg); } }
+@keyframes tp-arm { from { transform: rotate(-24deg); } to { transform: rotate(24deg); } }
+@keyframes tp-bob { from { transform: translateY(0.4px); } to { transform: translateY(-1.8px); } }
+@keyframes tp-bob-heavy { from { transform: translateY(0.8px) scale(1.03, 0.97); } to { transform: translateY(-2px); } }
+@keyframes tp-shadow { from { transform: scale(1); } to { transform: scale(0.86); } }
+
+/* attacking: each troop has its own move, timed to its cooldown */
+.sg-attacking .tp-lean { animation: tp-lunge var(--atk) ease-in-out infinite; }
+@keyframes tp-lunge {
+  0%, 38% { transform: rotate(-4deg); }
+  56% { transform: translateX(1.6px) rotate(9deg); }
+  100% { transform: none; }
+}
+/* Trooper: overhead sword chop */
+.sg-attacking.sg-sprite--trooper .tp-armF { animation: tp-chop var(--atk) cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+@keyframes tp-chop {
+  0% { transform: rotate(0deg); }
+  40% { transform: rotate(-170deg); }
+  56% { transform: rotate(-12deg); }
+  68% { transform: rotate(-26deg); }
+  100% { transform: rotate(0deg); }
+}
+.sg-attacking.sg-sprite--trooper .tp-armB { transform: rotate(-30deg); }
+/* Looter: two quick dagger stabs */
+.sg-attacking.sg-sprite--looter .tp-armF { animation: tp-stab var(--atk) ease-in-out infinite; }
+@keyframes tp-stab {
+  0%, 100% { transform: rotate(0deg); }
+  14% { transform: rotate(28deg); }
+  28% { transform: rotate(-50deg); }
+  44% { transform: rotate(22deg); }
+  58% { transform: rotate(-50deg); }
+  78% { transform: rotate(0deg); }
+}
+/* Bulwark: shield bash */
+.sg-attacking.sg-sprite--bulwark .tp-armF { animation: tp-bash var(--atk) ease-in-out infinite; }
+.sg-attacking.sg-sprite--bulwark .tp-armB { animation: tp-chop var(--atk) ease-in-out infinite; }
+@keyframes tp-bash {
+  0%, 100% { transform: none; }
+  40% { transform: translateX(-2.4px) rotate(8deg); }
+  55% { transform: translateX(4.6px) rotate(-12deg); }
+  72% { transform: translateX(3px) rotate(-6deg); }
+}
+/* Siege Titan: double-fist ground slam */
+.sg-attacking.sg-sprite--titan .tp-armF,
+.sg-attacking.sg-sprite--titan .tp-armB { animation: tp-slam var(--atk) cubic-bezier(0.5, 0, 0.2, 1) infinite; }
+.sg-attacking.sg-sprite--titan .tp-root { animation: tp-squash var(--atk) ease-out infinite; }
+@keyframes tp-slam {
+  0%, 100% { transform: rotate(0deg); }
+  45% { transform: rotate(-168deg); }
+  60% { transform: rotate(-36deg); }
+  72% { transform: rotate(-30deg); }
+}
+@keyframes tp-squash {
+  0%, 56%, 100% { transform: none; }
+  62% { transform: scale(1.06, 0.92); }
+  74% { transform: scale(0.98, 1.02); }
+}
+/* Field Medic: raise the staff, the orb flares, a healing ring spreads */
+.sg-attacking.sg-sprite--medic .tp-armF { animation: tp-raise var(--atk) ease-in-out infinite; }
+.sg-attacking.sg-sprite--medic .tp-orb { animation: tp-orb var(--atk) ease-in-out infinite; }
+.sg-attacking.sg-sprite--medic .tp-ring { animation: tp-ring var(--atk) ease-out infinite; }
+.sg-attacking.sg-sprite--medic .tp-lean { animation: none; }
+@keyframes tp-raise {
+  0%, 100% { transform: rotate(0deg); }
+  35%, 65% { transform: rotate(-48deg); }
+}
+@keyframes tp-orb {
+  0%, 30%, 100% { transform: scale(1); }
+  50% { transform: scale(1.6); }
+}
+@keyframes tp-ring {
+  0%, 40% { opacity: 0; transform: scale(0.3); }
+  50% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.4); }
+}
+/* Ranger: draw the string back, loose the arrow */
+.sg-attacking.sg-sprite--ranger .tp-draw { animation: tp-draw var(--atk) ease-in infinite; }
+.sg-attacking.sg-sprite--ranger .tp-string { animation: tp-string var(--atk) ease-in infinite; }
+.sg-attacking.sg-sprite--ranger .tp-arrow { animation: tp-arrow var(--atk) steps(1) infinite; }
+.sg-attacking.sg-sprite--ranger .tp-bowarm { animation: tp-bowkick var(--atk) ease-out infinite; }
+.sg-attacking.sg-sprite--ranger .tp-lean { animation: none; }
+@keyframes tp-draw {
+  0%, 12% { transform: translateX(0); }
+  60% { transform: translateX(-5px); }
+  64% { transform: translateX(1px); }
+  80%, 100% { transform: translateX(0); }
+}
+@keyframes tp-string {
+  0%, 12% { transform: scaleX(1); }
+  60% { transform: scaleX(1.72); }
+  64% { transform: scaleX(0.9); }
+  80%, 100% { transform: scaleX(1); }
+}
+@keyframes tp-arrow {
+  0% { opacity: 0; }
+  14% { opacity: 1; }
+  62% { opacity: 0; }
+}
+@keyframes tp-bowkick {
+  0%, 60%, 100% { transform: none; }
+  66% { transform: rotate(-5deg); }
+}
+/* Marksman: rifle recoil and muzzle flash */
+.sg-attacking.sg-sprite--marksman .tp-gun { animation: tp-recoil var(--atk) ease-out infinite; }
+.sg-attacking.sg-sprite--marksman .tp-flash { animation: tp-flash var(--atk) linear infinite; }
+.sg-attacking.sg-sprite--marksman .tp-lean { animation: tp-kickback var(--atk) ease-out infinite; }
+@keyframes tp-recoil {
+  0% { transform: translateX(-3px) rotate(-9deg); }
+  14% { transform: translateX(-1px) rotate(-3deg); }
+  30%, 100% { transform: none; }
+}
+@keyframes tp-flash {
+  0% { opacity: 1; transform: scale(1.2); }
+  8% { opacity: 1; transform: scale(0.8); }
+  12%, 100% { opacity: 0; }
+}
+@keyframes tp-kickback {
+  0% { transform: rotate(-5deg); }
+  25%, 100% { transform: none; }
+}
+/* Ram Drone: wind back and slam the wall */
+.sg-attacking.sg-sprite--ram .tp-ram { animation: tp-ramhit var(--atk) cubic-bezier(0.6, 0, 0.3, 1) infinite; }
+@keyframes tp-ramhit {
+  0%, 100% { transform: none; }
+  45% { transform: translateX(-3.4px) rotate(-6deg); }
+  60% { transform: translateX(5px) rotate(10deg); }
+}
+/* Sky Wasp: rear up and dive to sting */
+.sg-attacking.sg-sprite--wasp .tp-sting { animation: tp-dive var(--atk) cubic-bezier(0.6, 0, 0.3, 1) infinite; }
+@keyframes tp-dive {
+  0%, 100% { transform: none; }
+  42% { transform: translate(-2px, -3px) rotate(-14deg); }
+  58% { transform: translate(4px, 4px) rotate(28deg); }
+}
+/* Blast Blimp: open the bay and drop the bomb */
+.sg-attacking.sg-sprite--blimp .tp-bomb { animation: tp-drop var(--atk) ease-in infinite; }
+@keyframes tp-drop {
+  0% { transform: translateY(0); opacity: 0; }
+  20%, 50% { transform: translateY(0); opacity: 1; }
+  82% { transform: translateY(15px) scale(1.15); opacity: 1; }
+  86%, 100% { transform: translateY(15px); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tp-torso, .tp-head, .tp-plume, .tp-hover, .tp-fly,
+  .sg-walking [class^='tp-'], .sg-attacking [class^='tp-'] { animation: none !important; }
 }
