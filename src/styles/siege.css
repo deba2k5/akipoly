@@ -3145,3 +3145,110 @@ html:has(.dd.sg), body:has(.dd.sg) { overflow: hidden; }
   .ak-blast, .ak-puff, .ak-ring, .ak-smokering, .ak-casing { animation-duration: 1ms !important; }
   .sg-burst ellipse, .sg-burst circle, .sg-burst rect { transition: none; }
 }
+
+/* ------------------------------------------------------------------ */
+/*  Troop attack fx (troopFx.tsx). Hidden unless the sprite attacks.   */
+/*  Each effect runs once per --atk cycle; --h is where in the swing   */
+/*  it starts, so the negative delay lines its 0% up with the hit.     */
+/* ------------------------------------------------------------------ */
+.tpx { opacity: 0; pointer-events: none; }
+.sg-attacking .tpx {
+  animation-duration: var(--atk);
+  animation-iteration-count: infinite;
+  animation-delay: calc(var(--atk) * (var(--h, 0) - 1));
+  animation-fill-mode: both;
+}
+.tpx-pop, .tpx-dust, .tpx-smoke, .tpx-debris, .tpx-casing, .tpx-ring, .tpx-rise, .tpx-speed, .tpx-crack { transform-box: fill-box; transform-origin: center; }
+.sg-attacking .tpx-pop { animation-name: tpx-pop; animation-timing-function: ease-out; }
+.sg-attacking .tpx-slash { animation-name: tpx-slash; animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1); }
+.sg-attacking .tpx-dust { animation-name: tpx-dust; animation-timing-function: ease-out; }
+.sg-attacking .tpx-ring { animation-name: tpx-ring; animation-timing-function: ease-out; }
+.sg-attacking .tpx-debris { animation-name: tpx-debris; animation-timing-function: cubic-bezier(0.2, 0.6, 0.5, 1); }
+.sg-attacking .tpx-smoke { animation-name: tpx-smoke; animation-timing-function: ease-out; }
+.sg-attacking .tpx-casing { animation-name: tpx-casing; animation-timing-function: ease-out; }
+.sg-attacking .tpx-rise { animation-name: tpx-rise; animation-timing-function: ease-out; }
+.sg-attacking .tpx-streak { animation-name: tpx-streak; animation-timing-function: ease-out; }
+.sg-attacking .tpx-speed { animation-name: tpx-speed; animation-timing-function: ease-out; }
+.sg-attacking .tpx-crack { animation-name: tpx-crack; animation-timing-function: steps(1); }
+@keyframes tpx-pop {
+  0% { opacity: 1; transform: scale(0.25) rotate(0deg); }
+  7% { opacity: 1; transform: scale(1.2) rotate(12deg); }
+  20% { opacity: 0; transform: scale(1.45) rotate(20deg); }
+  100% { opacity: 0; transform: scale(1.45); }
+}
+@keyframes tpx-slash {
+  0% { opacity: 0; transform: rotate(-40deg) scale(0.9); }
+  6% { opacity: 0.95; }
+  14% { opacity: 0.9; transform: rotate(0deg) scale(1); }
+  26% { opacity: 0; transform: rotate(8deg) scale(1.04); }
+  100% { opacity: 0; }
+}
+@keyframes tpx-dust {
+  0% { opacity: 0.9; transform: translate(0, 0) scale(0.4); }
+  34% { opacity: 0; transform: translate(var(--dx, 0), -3px) scale(1.5); }
+  100% { opacity: 0; }
+}
+@keyframes tpx-ring {
+  0% { opacity: 1; transform: scale(0.2); stroke-width: 3.2px; }
+  30% { opacity: 0; transform: scale(1.7); stroke-width: 0.4px; }
+  100% { opacity: 0; }
+}
+@keyframes tpx-debris {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg); }
+  16% { transform: translate(calc(var(--dx, 0) * 0.6), var(--dy, -6px)) rotate(140deg); }
+  26% { opacity: 1; transform: translate(var(--dx, 0), var(--ly, 1px)) rotate(260deg); }
+  32%, 100% { opacity: 0; transform: translate(var(--dx, 0), var(--ly, 1px)) rotate(260deg); }
+}
+@keyframes tpx-smoke {
+  0% { opacity: 0.85; transform: scale(0.4); }
+  45% { opacity: 0; transform: translate(4px, -7px) scale(1.8); }
+  100% { opacity: 0; }
+}
+@keyframes tpx-casing {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg); }
+  14% { transform: translate(-4px, -6px) rotate(220deg); }
+  30% { opacity: 1; transform: translate(-7px, 22px) rotate(520deg); }
+  34%, 100% { opacity: 0; }
+}
+@keyframes tpx-rise {
+  0% { opacity: 0; transform: translateY(2px) scale(0.6); }
+  8% { opacity: 1; transform: translateY(0) scale(1.1); }
+  42% { opacity: 0; transform: translateY(-11px) scale(0.9); }
+  100% { opacity: 0; }
+}
+@keyframes tpx-streak {
+  0% { opacity: 1; transform: translateX(-4px) scaleX(0.5); }
+  12% { opacity: 1; transform: translateX(10px) scaleX(1.2); }
+  20% { opacity: 0; transform: translateX(20px) scaleX(1.4); }
+  100% { opacity: 0; }
+}
+@keyframes tpx-speed {
+  0% { opacity: 0; transform: translateX(4px); }
+  6% { opacity: 0.9; }
+  18% { opacity: 0; transform: translateX(-5px); }
+  100% { opacity: 0; }
+}
+@keyframes tpx-crack {
+  0% { opacity: 0.85; }
+  40%, 100% { opacity: 0; }
+}
+/* hit-stop: heavy hitters squash and flash for a beat at the impact */
+.sg-attacking.sg-sprite--trooper .sg-troopfig,
+.sg-attacking.sg-sprite--bulwark .sg-troopfig,
+.sg-attacking.sg-sprite--ram .sg-troopfig { animation: tp-impact var(--atk) linear infinite; }
+.sg-attacking.sg-sprite--titan .sg-troopfig { animation: tp-impact-heavy var(--atk) linear infinite; }
+@keyframes tp-impact {
+  0%, 53%, 66%, 100% { filter: none; translate: 0 0; }
+  56% { filter: brightness(1.35); translate: 0.5px 0; }
+  60% { filter: brightness(1.1); translate: -0.5px 0; }
+}
+@keyframes tp-impact-heavy {
+  0%, 57%, 74%, 100% { filter: none; translate: 0 0; }
+  60% { filter: brightness(1.3); translate: 1.5px 1px; }
+  64% { translate: -1.5px 0; }
+  68% { translate: 1px -0.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tpx-layer { display: none; }
+  .sg-attacking .sg-troopfig { animation: none !important; }
+}

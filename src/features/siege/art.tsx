@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import { TROOP_RIGS } from './troops';
+import { TroopFx } from './troopFx';
 import { ensureArtDefs } from './artDefs';
 import type { BuildingKind, TroopKind } from '../../../backend/src/shared/siege';
 
@@ -1042,6 +1043,7 @@ export const TroopArt = memo(function TroopArt({ kind, className = '' }: { kind:
   return (
     <svg viewBox={TROOP_VIEWBOX} className={`sg-tart ${className}`} aria-hidden="true">
       <Art />
+      <TroopFx kind={kind} />
     </svg>
   );
 });

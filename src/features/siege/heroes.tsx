@@ -10,6 +10,7 @@
 import { memo, type ReactNode } from 'react';
 import type { HeroId } from '../../../backend/src/shared/siege';
 import { Ball, Bar, GroundShadow, Humanoid, INK, RoundShield, Sword, at, shade } from './troops';
+import { HeroFx } from './troopFx';
 import './artDefs';
 
 export const HERO_VIEWBOX = '-24 -58 48 62';
@@ -429,6 +430,7 @@ export const HeroRig = memo(function HeroRig({ id, className = '' }: { id: HeroI
     <svg viewBox={HERO_VIEWBOX} className={`sg-tart sg-herorig sg-herorig--${id} ${RANGED_HEROES.has(id) ? 'sg-herorig--ranged' : ''} ${className}`} aria-hidden="true">
       <GroundShadow rx={12} ry={4.4} />
       <Art />
+      {!RANGED_HEROES.has(id) && <HeroFx />}
     </svg>
   );
 });
