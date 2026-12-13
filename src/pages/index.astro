@@ -6,6 +6,7 @@ import Footer from '../components/rh/Footer.astro';
 import ArcGlyph from '../components/rh/ArcGlyph.astro';
 import WaitlistClaim from '../features/brand/WaitlistClaim';
 import { BuildingArt, TroopArt } from '../features/siege/art';
+import { ArtDefsHost } from '../features/siege/artDefs';
 import { BUILDINGS, TROOP_KINDS, UNITS, type BuildingKind } from '../../backend/src/shared/siege';
 
 const DEFENSE_BLURB: Partial<Record<BuildingKind, string>> = {
@@ -39,6 +40,7 @@ const tag = (k: BuildingKind) =>
     />
   </head>
   <body>
+    <ArtDefsHost />
     <a class="skip-link" href="#main">Skip to content</a>
     <Nav home />
     <main id="main">

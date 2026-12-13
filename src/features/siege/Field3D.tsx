@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type CSSProperties, type ReactNode } from 'react';
 import type { Shot, SimBuilding, SimGuard, SimUnit } from '../../../backend/src/domain/battle';
 import type { Building } from '../../../backend/src/domain/engine';
 import {
@@ -16,7 +16,7 @@ import {
   type HeroId,
 } from '../../../backend/src/shared/siege';
 import type { RaidFrame } from './useRaid';
-import HeroArt from './HeroArt';
+import { HeroRig } from './heroes';
 import { ART_TOP, BuildingArt, DEFAULT_AIM, DecoArt, MUZZLE, TroopArt, type DecoKind } from './art';
 
 /*
@@ -108,9 +108,27 @@ const Ground = memo(function Ground({ mask, hover, armed }: { mask: Uint8Array |
   const hoverOk = hover && (!armed || !mask || mask[hover.y * GRID + hover.x] === 1);
   return (
     <svg className="sg-ground" viewBox={`0 0 ${GRID} ${GRID}`} preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <pattern id="ak-grass" width={2} height={2} patternUnits="userSpaceOnUse">
+          <path d="M0.2,0.5 l0.08,-0.22 M0.3,0.52 l-0.04,-0.24 M1.2,1.4 l0.07,-0.2 M1.3,1.42 l-0.05,-0.22 M1.6,0.4 l0.06,-0.18 M0.7,1.7 l-0.06,-0.2" stroke="rgba(30,70,15,0.45)" strokeWidth={0.04} strokeLinecap="round" />
+          <circle cx={0.9} cy={0.3} r={0.05} fill="rgba(255,255,220,0.35)" />
+          <circle cx={1.7} cy={1.1} r={0.04} fill="rgba(255,240,120,0.4)" />
+        </pattern>
+        <radialGradient id="ak-vignette" cx="0.5" cy="0.5" r="0.72">
+          <stop offset="0.55" stopColor="#000" stopOpacity={0} />
+          <stop offset="1" stopColor="#0a2005" stopOpacity={0.45} />
+        </radialGradient>
+        <linearGradient id="ak-lawn" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#fff" stopOpacity={0.14} />
+          <stop offset="1" stopColor="#000" stopOpacity={0.1} />
+        </linearGradient>
+      </defs>
       <rect x={0} y={0} width={GRID} height={GRID} className="sg-ground__wild" />
       <rect x={BUILD_MIN} y={BUILD_MIN} width={span} height={span} className="sg-ground__base" />
       <path d={CHECKER} className="sg-ground__check" />
+      <rect x={BUILD_MIN} y={BUILD_MIN} width={span} height={span} fill="url(#ak-lawn)" />
+      <rect x={0} y={0} width={GRID} height={GRID} fill="url(#ak-grass)" />
+      <rect x={0} y={0} width={GRID} height={GRID} fill="url(#ak-vignette)" />
       <rect x={BUILD_MIN} y={BUILD_MIN} width={span} height={span} className="sg-ground__edge" />
       {armed && mask && (
         <>
@@ -289,9 +307,9 @@ function UnitSprite({ u, hero, tick }: { u: SimUnit; hero: HeroId | null; tick: 
         <span className="sg-unitshadow" />
         {u.kind === 'hero' ? (
           hero && (
-            <span className={`sg-herofig ${u.hit ? 'sg-swing' : ''}`}>
-              <i className="sg-herofig__shadow" />
-              <HeroArt id={hero} view="side" flip={u.facingLeft} className="sg-herofig__art" />
+            <span className={`sg-troopfig sg-herofig2 ${u.facingLeft ? 'sg-troopfig--flip' : ''}`} style={{ ['--hero' as string]: HEROES[hero].color }}>
+              <i className="sg-heroaura" />
+              <HeroRig id={hero} />
             </span>
           )
         ) : (
@@ -312,12 +330,15 @@ function UnitSprite({ u, hero, tick }: { u: SimUnit; hero: HeroId | null; tick: 
 function GuardSprite({ g, tick }: { g: Pick<SimGuard, 'x' | 'y' | 'hp' | 'maxHp' | 'alive' | 'hit' | 'facingLeft' | 'diedAt'> & { hero: HeroId }; tick: number }) {
   if (!g.alive && (g.diedAt === null || tick - g.diedAt > 10)) return null;
   return (
-    <div className="sg-sprite sg-sprite--unit sg-sprite--hero sg-sprite--guard" style={{ left: left(g.x, g.y), top: top(g.x, g.y), zIndex: depth(g.x, g.y) + 1 }}>
+    <div
+      className={`sg-sprite sg-sprite--unit sg-sprite--hero sg-sprite--guard ${g.hit ? 'sg-attacking' : ''}`}
+      style={{ left: left(g.x, g.y), top: top(g.x, g.y), zIndex: depth(g.x, g.y) + 1, ['--atk' as string]: '700ms' }}
+    >
       {g.alive ? (
         <>
-          <span className={`sg-herofig ${g.hit ? 'sg-swing' : 'sg-herofig--idle'}`}>
-            <i className="sg-herofig__shadow sg-herofig__shadow--guard" />
-            <HeroArt id={g.hero} view={g.hit ? 'side' : 'front'} flip={g.hit && g.facingLeft} className="sg-herofig__art" />
+          <span className={`sg-troopfig sg-herofig2 sg-herofig2--guard ${g.hit && g.facingLeft ? 'sg-troopfig--flip' : ''}`} style={{ ['--hero' as string]: HEROES[g.hero].color }}>
+            <i className="sg-heroaura sg-heroaura--guard" />
+            <HeroRig id={g.hero} />
           </span>
           <span className="sg-guardtag" style={{ background: HEROES[g.hero].color, color: HEROES[g.hero].ink }}>
             guard
@@ -343,21 +364,96 @@ function quad(a: [number, number], c: [number, number], b: [number, number], t: 
 /** How high a flier is drawn above its ground spot, in shot-space units. */
 const AIR_LIFT = 1100;
 
-function ShotMark({ s, age }: { s: Shot & { key: string }; age: number }) {
+/** Who fired a 'unit' or 'guard' shot, so it can be drawn as the right missile. */
+type Shooter = { kind: SimUnit['kind'] | 'guard'; hero: HeroId | null };
+
+/**
+ * A missile on a quadratic arc, drawn in its own frame (pointing along +x) and
+ * turned to follow the arc's tangent. The CSS transition glides it between
+ * ticks, so arrows visibly fly and point where they're going.
+ */
+function Flyer({ from, to, arc, t, children }: { from: [number, number]; to: [number, number]; arc: number; t: number; children: ReactNode }) {
+  const c: [number, number] = [(from[0] + to[0]) / 2, Math.min(from[1], to[1]) - arc];
+  const p = quad(from, c, to, t);
+  const dx = 2 * (1 - t) * (c[0] - from[0]) + 2 * t * (to[0] - c[0]);
+  const dy = 2 * (1 - t) * (c[1] - from[1]) + 2 * t * (to[1] - c[1]);
+  const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+  return (
+    <g className="sg-flyer" style={{ transform: `translate(${p[0]}px, ${p[1]}px) rotate(${ang}deg)` }}>
+      {children}
+    </g>
+  );
+}
+
+function Trail({ from, to, arc, t, w, c }: { from: [number, number]; to: [number, number]; arc: number; t: number; w: number; c: string }) {
+  const ctl: [number, number] = [(from[0] + to[0]) / 2, Math.min(from[1], to[1]) - arc];
+  const a = quad(from, ctl, to, Math.max(0, t - 0.3));
+  const b = quad(from, ctl, to, t);
+  return <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={c} strokeWidth={w} strokeLinecap="round" className="sg-trail2" />;
+}
+
+/** An arrow pointing along +x, tip at the origin. */
+function ArrowShape({ len = 900, head = '#e8edf2', fletch = '#e53935', w = 60 }: { len?: number; head?: string; fletch?: string; w?: number }) {
+  return (
+    <g>
+      <line x1={-len} y1={0} x2={-60} y2={0} stroke="#6d4424" strokeWidth={w} strokeLinecap="round" />
+      <line x1={-len} y1={-w * 0.25} x2={-80} y2={-w * 0.25} stroke="rgba(255,235,200,0.5)" strokeWidth={w * 0.3} />
+      <path d={`M0,0 L${-w * 4},${-w * 2.2} L${-w * 3},0 L${-w * 4},${w * 2.2} Z`} fill={head} stroke="#2a1d14" strokeWidth={w * 0.4} strokeLinejoin="round" />
+      <path d={`M${-len + w * 4},0 L${-len - w},${-w * 2.4} L${-len - w * 0.2},0 Z`} fill={fletch} stroke="#2a1d14" strokeWidth={w * 0.3} />
+      <path d={`M${-len + w * 4},0 L${-len - w},${w * 2.4} L${-len - w * 0.2},0 Z`} fill={fletch} stroke="#2a1d14" strokeWidth={w * 0.3} />
+    </g>
+  );
+}
+
+function Burst({ x, y, r, age, fire = true }: { x: number; y: number; r: number; age: number; fire?: boolean }) {
+  const k = Math.min(1, (age + 1) / 3);
+  return (
+    <g className="sg-burst">
+      {fire && <ellipse cx={x} cy={y - r * 0.2} rx={r * (0.6 + k * 0.6)} ry={r * (0.45 + k * 0.4)} fill="url(#ak-fire)" opacity={1.2 - k} />}
+      <circle cx={x - r * 0.4} cy={y - r * (0.4 + k * 0.5)} r={r * 0.5 * (0.6 + k)} fill="url(#ak-smoke)" opacity={1 - k * 0.6} />
+      <circle cx={x + r * 0.45} cy={y - r * (0.3 + k * 0.6)} r={r * 0.42 * (0.6 + k)} fill="url(#ak-smoke)" opacity={1 - k * 0.6} />
+      {[0, 60, 120, 180, 240, 300].map((a) => {
+        const rad = (a * Math.PI) / 180;
+        const d = r * (0.5 + k * 0.9);
+        return <circle key={a} cx={x + Math.cos(rad) * d} cy={y + Math.sin(rad) * d * 0.5 - k * r * 0.3} r={r * 0.07} fill="#ffd54a" opacity={1 - k} />;
+      })}
+    </g>
+  );
+}
+
+/** A defense locked on its target: a dashed sight line and a spinning reticle. */
+function AimLine({ from, to, kind }: { from: [number, number]; to: [number, number]; kind: BuildingKind }) {
+  return (
+    <g className={`sg-aim sg-aim--${kind}`}>
+      <line x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} className="sg-aim__line" />
+      <g style={{ transform: `translate(${to[0]}px, ${to[1]}px)` }} className="sg-aim__at">
+        <g className="sg-aim__ret">
+          <ellipse cx={0} cy={0} rx={420} ry={240} className="sg-aim__ring" />
+          <path d="M-560,0 H-300 M300,0 H560 M0,-330 V-170 M0,170 V330" className="sg-aim__tick" />
+        </g>
+      </g>
+    </g>
+  );
+}
+
+function ShotMark({ s, age, shooter }: { s: Shot & { key: string }; age: number; shooter: Shooter | null }) {
   const lift = s.by === 'unit' || s.by === 'guard' ? 500 : (MUZZLE[s.by as BuildingKind] ?? 0) * 20 * 2;
   const [fx, fy0] = proj(s.fromX, s.fromY);
   const from: [number, number] = [fx, fy0 - lift];
   const [tx, ty0] = proj(s.toX, s.toY);
   const to: [number, number] = [tx, ty0 - (s.air && s.by !== 'airmine' ? AIR_LIFT : 0)];
-  const t = Math.min(1, (age + 1) / 3);
-  const splash = s.splash > 0 && age >= 2 && (
+  /** Flight progress: launch on the tick it's fired, land two ticks later. */
+  const t = Math.min(1, age / 2);
+  const landed = age >= 2;
+  const splash = s.splash > 0 && landed && (
     <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.414} ry={s.splash * 0.707} className={`sg-splash sg-splash--${s.by}`} />
   );
   if (s.by === 'airmine') {
+    const k = Math.min(1, (age + 1) / 3);
     return (
       <g className="sg-shot sg-shot--airmine">
-        <line x1={to[0]} y1={to[1]} x2={to[0]} y2={to[1] - AIR_LIFT * t} className="sg-skyrocket" />
-        <circle cx={to[0]} cy={to[1] - AIR_LIFT * t} r={300 + 600 * t} className="sg-impact sg-impact--sky" />
+        <line x1={to[0]} y1={to[1]} x2={to[0]} y2={to[1] - AIR_LIFT * k} className="sg-skyrocket" />
+        <circle cx={to[0]} cy={to[1] - AIR_LIFT * k} r={300 + 600 * k} className="sg-impact sg-impact--sky" />
       </g>
     );
   }
@@ -365,30 +461,34 @@ function ShotMark({ s, age }: { s: Shot & { key: string }; age: number }) {
     const t0 = Math.max(0, t - 0.4);
     return (
       <g className="sg-shot sg-shot--flak">
-        <line x1={from[0] + (to[0] - from[0]) * t0} y1={from[1] + (to[1] - from[1]) * t0} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-tracer" />
+        {!landed && <line x1={from[0] + (to[0] - from[0]) * t0} y1={from[1] + (to[1] - from[1]) * t0} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-tracer" />}
         {age >= 1 &&
           [
             [0, 0],
             [-380, -160],
             [340, 120],
-          ].map(([dx, dy], i) => <circle key={i} cx={to[0] + dx!} cy={to[1] + dy!} r={260 + 160 * age} className="sg-flakpuff" />)}
+          ].map(([dx, dy], i) => <circle key={i} cx={to[0] + dx!} cy={to[1] + dy!} r={260 + 160 * age} fill="url(#ak-smoke)" className="sg-flakpuff" />)}
       </g>
     );
   }
   if (s.by === 'frost') {
-    const t0 = Math.max(0, t - 0.35);
     return (
       <g className="sg-shot sg-shot--frost">
-        <line x1={from[0] + (to[0] - from[0]) * t0} y1={from[1] + (to[1] - from[1]) * t0} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-iceshard" />
+        {!landed && (
+          <Flyer from={from} to={to} arc={300} t={t}>
+            <path d="M0,0 L-260,-120 L-700,0 L-260,120 Z" fill="#e1f5fe" stroke="#4fc3f7" strokeWidth={40} />
+          </Flyer>
+        )}
         {age >= 1 && <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.414 * Math.min(1, age / 2)} ry={s.splash * 0.707 * Math.min(1, age / 2)} className="sg-frostring" />}
       </g>
     );
   }
   if (s.by === 'flame') {
+    const k = Math.min(1, (age + 1) / 2);
     return (
       <g className="sg-shot sg-shot--flame">
-        <line x1={from[0]} y1={from[1]} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-flamejet" />
-        <line x1={from[0]} y1={from[1]} x2={from[0] + (to[0] - from[0]) * t} y2={from[1] + (to[1] - from[1]) * t} className="sg-flamecore" />
+        <line x1={from[0]} y1={from[1]} x2={from[0] + (to[0] - from[0]) * k} y2={from[1] + (to[1] - from[1]) * k} className="sg-flamejet" />
+        <line x1={from[0]} y1={from[1]} x2={from[0] + (to[0] - from[0]) * k} y2={from[1] + (to[1] - from[1]) * k} className="sg-flamecore" />
         {age >= 1 && <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.1} ry={s.splash * 0.55} className="sg-scorch" />}
       </g>
     );
@@ -398,7 +498,14 @@ function ShotMark({ s, age }: { s: Shot & { key: string }; age: number }) {
     const y = by0 - AIR_LIFT * (1 - t);
     return (
       <g className="sg-shot sg-shot--bomb">
-        {age < 2 ? <circle cx={bx} cy={y} r={200} className="sg-ball" /> : <circle cx={bx} cy={by0} r={s.splash} className="sg-impact sg-impact--bomb" />}
+        {!landed ? (
+          <>
+            <ellipse cx={bx} cy={by0} rx={200 + 200 * t} ry={100 + 100 * t} fill="rgba(0,0,0,0.25)" />
+            <circle cx={bx} cy={y} r={220} fill="url(#ak-iron)" stroke="#2a1d14" strokeWidth={30} />
+          </>
+        ) : (
+          <Burst x={bx} y={by0} r={Math.max(500, s.splash)} age={age - 2} />
+        )}
         {splash}
       </g>
     );
@@ -408,15 +515,15 @@ function ShotMark({ s, age }: { s: Shot & { key: string }; age: number }) {
       <g className="sg-shot sg-shot--prism">
         <line x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} className="sg-beam-glow" />
         <line x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} className="sg-beam" />
-        <circle cx={to[0]} cy={to[1]} r={260} className="sg-impact sg-impact--prism" />
+        <circle cx={to[0]} cy={to[1]} r={320} fill="url(#ak-glow)" className="sg-impact--prism" />
       </g>
     );
   }
   if (s.by === 'trap') {
     return (
       <g className="sg-shot sg-shot--trap">
-        <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.414 * t} ry={s.splash * 0.707 * t} className="sg-blast" />
-        <circle cx={to[0]} cy={to[1] - 400 * t} r={500 * (1 - t * 0.5)} className="sg-impact" />
+        <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.414 * Math.min(1, (age + 1) / 3)} ry={s.splash * 0.707 * Math.min(1, (age + 1) / 3)} className="sg-blast" />
+        <Burst x={to[0]} y={to[1]} r={600} age={age} />
       </g>
     );
   }
@@ -433,47 +540,120 @@ function ShotMark({ s, age }: { s: Shot & { key: string }; age: number }) {
       <g className="sg-shot sg-shot--coil">
         <polyline points={p.join(' ')} className="sg-bolt-outer" />
         <polyline points={p.join(' ')} className="sg-bolt-inner" />
+        <circle cx={to[0]} cy={to[1]} r={380} fill="url(#ak-glow)" opacity={0.8} />
         {splash}
       </g>
     );
   }
   if (s.by === 'unit' || s.by === 'guard') {
-    const t0 = Math.max(0, t - 0.25);
+    const kind = shooter?.kind;
+    const hero = shooter?.hero ?? null;
+    // Rifle round: a fast, nearly flat tracer.
+    if (kind === 'marksman') {
+      return (
+        <g className="sg-shot sg-shot--bullet">
+          {!landed && (
+            <>
+              <Trail from={from} to={to} arc={80} t={t} w={70} c="rgba(255,236,150,0.75)" />
+              <Flyer from={from} to={to} arc={80} t={t}>
+                <ellipse cx={-120} cy={0} rx={200} ry={55} fill="#fff8d0" stroke="#ffb020" strokeWidth={25} />
+              </Flyer>
+            </>
+          )}
+          {landed && <Burst x={to[0]} y={to[1]} r={260} age={age - 2} fire={false} />}
+          {splash}
+        </g>
+      );
+    }
+    // Magic heroes hurl a glowing orb in their colour; the Arrow Ranger and Rangers shoot arrows.
+    if (kind === 'hero' || kind === 'guard') {
+      if (hero && hero !== 'arrow') {
+        const c = HEROES[hero].color;
+        return (
+          <g className="sg-shot sg-shot--orb">
+            {!landed && (
+              <>
+                <Trail from={from} to={to} arc={500} t={t} w={160} c={`${c}99`} />
+                <Flyer from={from} to={to} arc={500} t={t}>
+                  <circle r={260} fill={c} opacity={0.5} />
+                  <circle r={260} fill="url(#ak-glow)" />
+                </Flyer>
+              </>
+            )}
+            {landed && (
+              <g>
+                <circle cx={to[0]} cy={to[1]} r={500} fill={c} opacity={0.35} />
+                <circle cx={to[0]} cy={to[1]} r={500} fill="url(#ak-glow)" />
+              </g>
+            )}
+            {splash}
+          </g>
+        );
+      }
+    }
+    const gold = kind === 'hero' || kind === 'guard';
     return (
-      <g>
-        <line
-          x1={from[0] + (to[0] - from[0]) * t0}
-          y1={from[1] + (to[1] - from[1]) * t0}
-          x2={from[0] + (to[0] - from[0]) * t}
-          y2={from[1] + (to[1] - from[1]) * t}
-          className={s.by === 'guard' ? 'sg-arrow sg-arrow--guard' : 'sg-arrow'}
-        />
+      <g className="sg-shot sg-shot--arrow">
+        {!landed && (
+          <>
+            <Trail from={from} to={to} arc={600} t={t} w={40} c="rgba(255,255,255,0.55)" />
+            <Flyer from={from} to={to} arc={600} t={t}>
+              <ArrowShape len={gold ? 1000 : 850} head={gold ? '#ffd54a' : '#e8edf2'} fletch={s.by === 'guard' ? '#00c853' : gold ? '#ffd54a' : '#e53935'} w={gold ? 70 : 55} />
+            </Flyer>
+          </>
+        )}
+        {landed && age < 4 && (
+          <g style={{ transform: `translate(${to[0]}px, ${to[1]}px) rotate(${(Math.atan2(to[1] - from[1], to[0] - from[0]) * 180) / Math.PI}deg)` }}>
+            <ArrowShape len={500} w={50} />
+          </g>
+        )}
         {splash}
       </g>
     );
   }
-  // cannonball / mortar shell / lance bolt on an arc
-  const arc = s.by === 'mortar' ? 5000 : s.by === 'cannon' ? 1600 : 700;
-  const c: [number, number] = [(from[0] + to[0]) / 2, Math.min(from[1], to[1]) - arc];
-  const p = quad(from, c, to, t);
-  const prev = quad(from, c, to, Math.max(0, t - 0.22));
+  if (s.by === 'lance') {
+    return (
+      <g className="sg-shot sg-shot--lance">
+        {!landed && (
+          <>
+            <Trail from={from} to={to} arc={500} t={t} w={90} c="rgba(255,245,200,0.6)" />
+            <Flyer from={from} to={to} arc={500} t={t}>
+              <ArrowShape len={1500} head="#cfd8e0" fletch="#ffd54a" w={95} />
+            </Flyer>
+          </>
+        )}
+        {landed && <Burst x={to[0]} y={to[1]} r={420} age={age - 2} fire={false} />}
+        {splash}
+      </g>
+    );
+  }
+  // cannonball and mortar shell on an arc, with a smoke trail; the mortar's landing spot is marked while it flies.
+  const mortar = s.by === 'mortar';
+  const arc = mortar ? 5200 : 1500;
   return (
     <g className={`sg-shot sg-shot--${s.by}`}>
-      {s.by === 'lance' ? (
+      {age === 0 && (
+        <g>
+          <circle cx={from[0]} cy={from[1]} r={mortar ? 520 : 420} fill="url(#ak-fire)" />
+          <circle cx={from[0]} cy={from[1] - 200} r={mortar ? 420 : 320} fill="url(#ak-smoke)" />
+        </g>
+      )}
+      {!landed && mortar && (
+        <g className="sg-landing">
+          <ellipse cx={to[0]} cy={to[1]} rx={Math.max(700, s.splash * 1.414)} ry={Math.max(350, s.splash * 0.707)} className="sg-landing__ring" />
+          <ellipse cx={to[0]} cy={to[1]} rx={260} ry={130} className="sg-landing__dot" />
+        </g>
+      )}
+      {!landed && (
         <>
-          <line x1={prev[0]} y1={prev[1]} x2={p[0]} y2={p[1]} className="sg-lancebolt" />
-          {age >= 2 && <circle cx={to[0]} cy={to[1]} r={500} className="sg-impact sg-impact--lance" />}
-        </>
-      ) : (
-        <>
-          <line x1={prev[0]} y1={prev[1]} x2={p[0]} y2={p[1]} className="sg-trail" />
-          {age < 2 ? (
-            <circle cx={p[0]} cy={p[1]} r={s.by === 'mortar' ? 220 : 150} className="sg-ball" />
-          ) : (
-            <circle cx={to[0]} cy={to[1]} r={s.by === 'mortar' ? 700 : 420} className="sg-impact" />
-          )}
+          <Trail from={from} to={to} arc={arc} t={t} w={mortar ? 180 : 130} c="rgba(220,214,206,0.55)" />
+          <Flyer from={from} to={to} arc={arc} t={t}>
+            <circle r={mortar ? 250 : 190} fill="url(#ak-iron)" stroke="#2a1d14" strokeWidth={28} />
+            {mortar && <circle cx={-200} cy={-120} r={70} fill="#ffd54a" className="sg-art-spark" />}
+          </Flyer>
         </>
       )}
+      {landed && <Burst x={to[0]} y={to[1]} r={mortar ? 800 : 480} age={age - 2} />}
       {splash}
     </g>
   );
@@ -504,6 +684,20 @@ function Field3D({
   const tick = frame?.sim.tick ?? 0;
   const live: FieldBuilding[] = frame?.sim.buildings ?? buildings;
   const units = frame ? new Map(frame.sim.units.map((u) => [u.id, u])) : null;
+  /** The unit nearest a shot's origin fired it (shots don't carry their shooter). */
+  const shooterOf = (sh: Shot): Shooter | null => {
+    if (sh.by === 'guard') return { kind: 'guard', hero: ownerHero ?? null };
+    let best: SimUnit | null = null;
+    let bd = 2500;
+    for (const u of frame?.sim.units ?? []) {
+      const d = Math.abs(u.x - sh.fromX) + Math.abs(u.y - sh.fromY);
+      if (d < bd) {
+        bd = d;
+        best = u;
+      }
+    }
+    return best ? { kind: best.kind, hero: best.kind === 'hero' ? attackerHero ?? null : null } : null;
+  };
   const core = buildings.find((b) => b.kind === 'core');
   const ghostDef = ghost ? BUILDINGS[ghost.kind] : null;
   const ghostC = ghost && ghostDef ? ([(ghost.x + ghostDef.size / 2) * UNIT, (ghost.y + ghostDef.size / 2) * UNIT] as const) : null;
@@ -808,10 +1002,18 @@ function Field3D({
           {ripples.map((r) => (
             <span key={r.id} className={`sg-ripple ${r.ok ? '' : 'sg-ripple--bad'}`} style={{ left: left(r.x, r.y), top: top(r.x, r.y) }} />
           ))}
-          {frame && frame.shots.length > 0 && (
+          {frame && (
             <svg className="sg-shots" viewBox={`0 0 ${SPAN} ${SPAN / 2}`} preserveAspectRatio="none" aria-hidden="true">
+              {frame.sim.buildings.map((b) => {
+                if (!b.alive || b.target == null || !MUZZLE[b.kind]) return null;
+                const u = units?.get(b.target);
+                if (!u || !u.alive) return null;
+                const [ax, ay] = proj(b.cx, b.cy);
+                const [ux, uy] = proj(u.x, u.y);
+                return <AimLine key={`aim${b.id}`} kind={b.kind} from={[ax, ay - MUZZLE[b.kind]! * 40]} to={[ux, uy - (u.air ? AIR_LIFT : 120)]} />;
+              })}
               {frame.shots.map((s) => (
-                <ShotMark key={s.key} s={s} age={tick - s.tick} />
+                <ShotMark key={s.key} s={s} age={tick - s.tick} shooter={s.by === 'unit' || s.by === 'guard' ? shooterOf(s) : null} />
               ))}
             </svg>
           )}

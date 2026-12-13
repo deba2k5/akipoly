@@ -54,7 +54,10 @@
   background: repeating-conic-gradient(#00c853 0 10deg, #171717 10deg 20deg);
   opacity: 0.35;
   animation: dd-spinrays 18s linear infinite;
+  pointer-events: none;
 }
+/* Everything on the victory screen sits above the spinning rays, or the rays swallow the clicks. */
+.dd-victory > :not(.dd-victory__rays) { position: relative; z-index: 1; }
 
 .dd-victory__heroes {
   position: relative;
@@ -2994,3 +2997,100 @@ html:has(.dd.sg), body:has(.dd.sg) { overflow: hidden; }
 .sg-tabs--main button { white-space: nowrap; font-size: 0.74rem; letter-spacing: 0.04em; }
 /* Ready stays in reach however long the list is. */
 .dd.sg .sg-panel > .sg-ready { position: sticky; bottom: 0; z-index: 3; }
+
+/* ================================================================== */
+/*  Premium pass: lit art, aimed missiles, rigged heroes.              */
+/* ================================================================== */
+
+/* Shots never take clicks: the field under them does. */
+.sg-shots { pointer-events: none; }
+
+/* richer lawn */
+.sg-ground__wild { fill: #5c963b; }
+.sg-ground__base { fill: #86c25a; }
+.sg-ground__check { fill: #7db752; }
+.sg-ground__edge { stroke: rgba(255, 248, 220, 0.5); }
+.sg-slab { background: #4f8a31; }
+.sg-slab__s { background: linear-gradient(180deg, #4d8a2c 0 16%, #8a6038 16% 55%, #6b4626 55%); border-color: #2a1d14; }
+.sg-slab__e { background: linear-gradient(90deg, #3f7623 0 16%, #6e4a2a 16% 55%, #523419 55%); border-color: #2a1d14; }
+
+/* the art itself: a soft contact shadow and a touch of richness */
+.sg-sprite--bld .sg-art { filter: drop-shadow(0 1px 0.5px rgba(20, 30, 10, 0.35)) saturate(1.08); }
+.sg-sprite--deco .sg-deco { filter: saturate(1.05); }
+.sg-troopfig .sg-tart { filter: drop-shadow(0 1px 0.5px rgba(0, 0, 0, 0.3)); }
+
+/* missiles glide between ticks along their arc */
+.sg-flyer { transition: transform 100ms linear; will-change: transform; }
+.sg-trail2 { opacity: 0.9; }
+.sg-shot--orb .sg-trail2 { filter: blur(0.5px); }
+.sg-flakpuff { fill: url(#ak-smoke); stroke: none; }
+.sg-impact--prism { fill: url(#ak-glow); stroke: none; }
+.sg-beam-glow { stroke: rgba(224, 64, 251, 0.4); stroke-width: 300; }
+
+/* lock-on: a sight line from the defense to its target and a spinning reticle */
+.sg-aim__line {
+  stroke: rgba(255, 70, 50, 0.55);
+  stroke-width: 45;
+  stroke-dasharray: 220 180;
+  stroke-linecap: round;
+  animation: sg-aimdash 600ms linear infinite;
+}
+.sg-aim--prism .sg-aim__line { stroke: rgba(255, 90, 230, 0.5); }
+.sg-aim--frost .sg-aim__line { stroke: rgba(120, 220, 255, 0.6); }
+.sg-aim--flak .sg-aim__line { stroke: rgba(255, 200, 40, 0.6); }
+.sg-aim__ring { fill: rgba(255, 60, 40, 0.1); stroke: rgba(255, 70, 50, 0.85); stroke-width: 45; }
+.sg-aim__tick { stroke: rgba(255, 70, 50, 0.95); stroke-width: 55; stroke-linecap: round; fill: none; }
+.sg-aim__ret { animation: sg-aimspin 1.6s linear infinite; transform-box: fill-box; transform-origin: center; }
+.sg-aim__at { transition: transform 100ms linear; }
+@keyframes sg-aimdash { to { stroke-dashoffset: -400; } }
+@keyframes sg-aimspin { 50% { scale: 0.82; } }
+
+/* mortar landing marker */
+.sg-landing__ring { fill: rgba(255, 40, 20, 0.12); stroke: rgba(255, 60, 40, 0.9); stroke-width: 50; stroke-dasharray: 160 110; animation: sg-aimdash 500ms linear infinite; }
+.sg-landing__dot { fill: rgba(255, 60, 40, 0.55); animation: sg-artpulse 400ms ease-in-out infinite; }
+
+/* ---------- hero rigs ---------- */
+.sg-herofig2 { width: calc(var(--t) * 1.6); min-width: 30px; translate: -50% 6.5%; }
+.sg-herofig2--guard { width: calc(var(--t) * 1.45); }
+.sg-herorig { filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.55)) drop-shadow(0 1px 0.5px rgba(0, 0, 0, 0.35)); }
+.sg-heroaura {
+  position: absolute;
+  left: 50%;
+  bottom: 2%;
+  width: 86%;
+  height: 26%;
+  translate: -50% 40%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--hero, #ffd54a) 55%, transparent) 0 45%, transparent 70%);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--hero, #ffd54a) 80%, white);
+  animation: sg-aura 1.6s ease-in-out infinite;
+}
+.sg-heroaura--guard { box-shadow: 0 0 0 2px #00c853; }
+@keyframes sg-aura { 50% { transform: scale(1.12); opacity: 0.75; } }
+.sg-sprite--hero .sg-hp--unit { bottom: calc(var(--t) * 2.15); width: 32px; }
+.sg-sprite--hero .sg-hp--unit i { background: linear-gradient(90deg, #ffd54a, #ff9d2e); }
+.sg-sprite--hero .sg-unitshadow { display: none; }
+.sg-sprite--guard .sg-guardtag { bottom: calc(var(--t) * 2.05 + 8px); padding: 0 3px; font-size: 0.5rem; border-radius: 3px; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.4); }
+.sg-hp--guard { bottom: calc(var(--t) * 2.05) !important; width: 30px !important; min-width: 30px !important; }
+
+/* capes sway; faster while running */
+.tp-cape { animation: tp-cape 1.8s ease-in-out infinite alternate; }
+.sg-walking .tp-cape { animation-duration: calc(var(--walk) / 2); animation-name: tp-cape-run; }
+@keyframes tp-cape { from { transform: rotate(-3deg); } to { transform: rotate(5deg); } }
+@keyframes tp-cape-run { from { transform: rotate(6deg) skewX(-4deg); } to { transform: rotate(16deg) skewX(4deg); } }
+
+/* melee heroes swing their weapon arm; the guard too */
+.sg-attacking.sg-sprite--hero .tp-armF { animation: tp-chop var(--atk) cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+.sg-attacking.sg-sprite--hero .tp-armB { transform: rotate(-24deg); }
+.sg-attacking.sg-sprite--hero .tp-orb { animation: tp-orb var(--atk) ease-in-out infinite; }
+/* the Arrow Ranger draws and looses like a Ranger */
+.sg-attacking .sg-herorig--ranged .tp-draw { animation: tp-draw var(--atk) ease-in infinite; }
+.sg-attacking .sg-herorig--ranged .tp-string { animation: tp-string var(--atk) ease-in infinite; }
+.sg-attacking .sg-herorig--ranged .tp-arrow { animation: tp-arrow var(--atk) steps(1) infinite; }
+.sg-attacking .sg-herorig--ranged .tp-bowarm { animation: tp-bowkick var(--atk) ease-out infinite; }
+.sg-attacking .sg-herorig--ranged .tp-lean { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-flyer, .sg-aim__at { transition: none; }
+  .sg-aim__line, .sg-aim__ret, .sg-landing__ring, .sg-landing__dot, .sg-heroaura, .tp-cape { animation: none !important; }
+}

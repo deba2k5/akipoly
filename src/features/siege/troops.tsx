@@ -11,54 +11,49 @@
 import type { CSSProperties, ReactNode } from 'react';
 import type { TroopKind } from '../../../backend/src/shared/siege';
 
-const INK = '#171717';
-const S = 1.2;
+export const INK = '#2a1d14';
+const S = 1;
 
 /** transform-origin in the SVG's own units (transform-box is view-box). */
-const at = (x: number, y: number): CSSProperties => ({ transformOrigin: `${x}px ${y}px` });
+export const at = (x: number, y: number): CSSProperties => ({ transformOrigin: `${x}px ${y}px` });
 
-function shade(hex: string, amt: number): string {
+export function shade(hex: string, amt: number): string {
   const n = parseInt(hex.slice(1), 16);
   const ch = (v: number) => Math.max(0, Math.min(255, Math.round(amt < 0 ? v * (1 + amt) : v + (255 - v) * amt)));
   return `#${((ch((n >> 16) & 255) << 16) | (ch((n >> 8) & 255) << 8) | ch(n & 255)).toString(16).padStart(6, '0')}`;
 }
 
-/** A cel-shaded rounded bar (limbs, torsos). (x, y) is the top-left corner. */
-function Bar({ x, y, w, h, c, r = w / 2 }: { x: number; y: number; w: number; h: number; c: string; r?: number }) {
-  const sw = w * 0.42;
+/** A rounded, lit bar (limbs, torsos). (x, y) is the top-left corner. */
+export function Bar({ x, y, w, h, c, r = w / 2 }: { x: number; y: number; w: number; h: number; c: string; r?: number }) {
   return (
     <g>
       <rect x={x} y={y} width={w} height={h} rx={r} fill={c} stroke={INK} strokeWidth={S} />
-      <rect x={x + w - sw - 0.5} y={y + 0.7} width={sw} height={h - 1.4} rx={Math.min(r, sw / 2)} fill="rgba(0,0,0,0.24)" />
-      <rect x={x + 0.9} y={y + 1.1} width={Math.max(0.9, w * 0.2)} height={h * 0.5} rx={0.6} fill="rgba(255,255,255,0.45)" />
+      <rect x={x} y={y} width={w} height={h} rx={r} fill="url(#ak-cyl)" />
     </g>
   );
 }
 
-/** A cel-shaded ball (heads, hands, fists, orbs). */
-function Ball({ cx, cy, r, c, stroke = true }: { cx: number; cy: number; r: number; c: string; stroke?: boolean }) {
-  const i = r - 0.7;
+/** A lit ball (heads, hands, fists, orbs). */
+export function Ball({ cx, cy, r, c, stroke = true }: { cx: number; cy: number; r: number; c: string; stroke?: boolean }) {
   return (
     <g>
       <circle cx={cx} cy={cy} r={r} fill={c} stroke={stroke ? INK : 'none'} strokeWidth={S} />
-      <path d={`M${cx + i * 0.15},${cy - i} A${i},${i} 0 0 1 ${cx + i * 0.15},${cy + i} A${i * 0.62},${i} 0 0 0 ${cx + i * 0.15},${cy - i} Z`} fill="rgba(0,0,0,0.2)" />
-      <ellipse cx={cx - r * 0.38} cy={cy - r * 0.42} rx={r * 0.3} ry={r * 0.2} fill="rgba(255,255,255,0.6)" />
+      <circle cx={cx} cy={cy} r={r} fill="url(#ak-ball)" />
     </g>
   );
 }
 
-function GroundShadow({ rx = 10, ry = 3.6 }: { rx?: number; ry?: number }) {
+export function GroundShadow({ rx = 10, ry = 3.6 }: { rx?: number; ry?: number }) {
   return (
     <g className="tp-shadow" style={at(0, 0)}>
-      <ellipse cx={0.6} cy={0.2} rx={rx} ry={ry} fill="rgba(23,23,23,0.32)" />
-      <ellipse cx={0.6} cy={0.2} rx={rx * 0.6} ry={ry * 0.6} fill="rgba(23,23,23,0.18)" />
+      <ellipse cx={0.6} cy={0.2} rx={rx * 1.15} ry={ry * 1.15} fill="url(#ak-shadow)" />
     </g>
   );
 }
 
 // ------------------------------------------------------------------ the humanoid rig
 
-interface Rig {
+export interface Rig {
   skin: string;
   shirt: string;
   sleeve?: string;
@@ -88,7 +83,7 @@ interface Rig {
   fist?: number;
 }
 
-function Humanoid(p: Rig) {
+export function Humanoid(p: Rig) {
   const bulk = p.bulk ?? 6.5;
   const limb = p.limb ?? 4.4;
   const hr = p.headR ?? 7.4;
@@ -169,7 +164,7 @@ function Humanoid(p: Rig) {
 
 // ------------------------------------------------------------------ items
 
-function Sword({ len = 15 }: { len?: number }) {
+export function Sword({ len = 15 }: { len?: number }) {
   return (
     <g transform="rotate(-48)">
       <rect x={-1.2} y={-1} width={2.4} height={5} rx={1} fill="#6d4c41" stroke={INK} strokeWidth={0.9} />
@@ -181,7 +176,7 @@ function Sword({ len = 15 }: { len?: number }) {
   );
 }
 
-function RoundShield() {
+export function RoundShield() {
   return (
     <g>
       <ellipse cx={-1} cy={0} rx={6.6} ry={7.6} fill="#9b6a3c" stroke={INK} strokeWidth={S} />

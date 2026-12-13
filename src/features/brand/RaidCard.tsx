@@ -5,6 +5,7 @@
  */
 import { forwardRef } from 'react';
 import { BuildingArt, TroopArt } from '../siege/art';
+import { ArtDefsInline } from '../siege/artDefs';
 import type { BuildingKind, TroopKind } from '../../../backend/src/shared/siege';
 
 export const CARD_W = 1200;
@@ -46,6 +47,8 @@ const RaidCard = forwardRef<SVGSVGElement, Props>(function RaidCard({ number, ha
       role="img"
       aria-label={`Akipoly waitlist card number ${n} for ${name}`}
     >
+      {/* the art's lighting, inside the card so it survives rasterising to PNG */}
+      <ArtDefsInline />
       <defs>
         <pattern id="rc-dots" width="24" height="24" patternUnits="userSpaceOnUse">
           <circle cx="12" cy="12" r="2" fill="rgba(23,23,23,0.16)" />

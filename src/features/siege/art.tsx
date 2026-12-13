@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import { TROOP_RIGS } from './troops';
+import { ensureArtDefs } from './artDefs';
 import type { BuildingKind, TroopKind } from '../../../backend/src/shared/siege';
 
 /*
@@ -18,7 +19,7 @@ export const TROOP_BELOW = 4 / 50;
 
 /** How tall each building's art reaches above its anchor, in art units. */
 export const ART_TOP: Record<BuildingKind, number> = {
-  core: 84,
+  core: 98,
   mine: 58,
   cannon: 46,
   coil: 86,
@@ -38,8 +39,8 @@ export const ART_TOP: Record<BuildingKind, number> = {
 /** Where shots leave each defense, in art units above the anchor. */
 export const MUZZLE: Partial<Record<BuildingKind, number>> = { cannon: 26, coil: 74, lance: 84, mortar: 34, flak: 44, prism: 82, frost: 74, flame: 30 };
 
-const INK = '#171717';
-const SW = 1.4;
+const INK = '#2a1d14';
+const SW = 1.05;
 
 function shade(hex: string, amt: number): string {
   const n = parseInt(hex.slice(1), 16);
@@ -55,42 +56,70 @@ function shade(hex: string, amt: number): string {
 
 const pts = (p: [number, number][]) => p.map(([x, y]) => `${x},${y}`).join(' ');
 
-/** An isometric box standing on (x, y): half-width a (screen units), height h. */
-function Box({ x = 0, y = 0, a, h, c, top, children }: { x?: number; y?: number; a: number; h: number; c: string; top?: string; children?: ReactNode }) {
+/**
+ * An isometric box standing on (x, y): half-width a (screen units), height h.
+ * Faces get the shared lighting gradients; `bricks` scores the walls with
+ * staggered stone courses.
+ */
+function Box({ x = 0, y = 0, a, h, c, top, bricks = false, children }: { x?: number; y?: number; a: number; h: number; c: string; top?: string; bricks?: boolean; children?: ReactNode }) {
   const b = a / 2;
+  const L = pts([[x - a, y - h], [x, y + b - h], [x, y + b], [x - a, y]]);
+  const R = pts([[x, y + b - h], [x + a, y - h], [x + a, y], [x, y + b]]);
+  const T = pts([[x, y - b - h], [x + a, y - h], [x, y + b - h], [x - a, y - h]]);
+  const courses: ReactNode[] = [];
+  if (bricks && h >= 10) {
+    const rows = Math.max(2, Math.round(h / 7));
+    for (let i = 1; i < rows; i++) {
+      const k = (h * i) / rows;
+      courses.push(<polyline key={`c${i}`} points={pts([[x - a, y - k], [x, y + b - k], [x + a, y - k]])} fill="none" stroke="rgba(40,28,18,0.32)" strokeWidth={0.7} />);
+      const step = a / 3;
+      for (let j = 0; j < 3; j++) {
+        const off = (i % 2 ? 0.5 : 0) * step + j * step + step * 0.25;
+        if (off >= a - 1) continue;
+        const lx = x - a + off;
+        const ly = y - k + off / 2;
+        courses.push(<line key={`l${i}-${j}`} x1={lx} y1={ly} x2={lx} y2={ly + h / rows} stroke="rgba(40,28,18,0.26)" strokeWidth={0.6} />);
+        const rx = x + off;
+        const ry = y + b - k - off / 2;
+        courses.push(<line key={`r${i}-${j}`} x1={rx} y1={ry} x2={rx} y2={ry + h / rows} stroke="rgba(20,12,6,0.3)" strokeWidth={0.6} />);
+      }
+    }
+  }
   return (
     <g stroke={INK} strokeWidth={SW} strokeLinejoin="round">
-      <polygon points={pts([[x - a, y - h], [x, y + b - h], [x, y + b], [x - a, y]])} fill={shade(c, -0.18)} />
-      <polygon points={pts([[x, y + b - h], [x + a, y - h], [x + a, y], [x, y + b]])} fill={shade(c, -0.38)} />
-      {h > 6 && (
-        <g stroke="none">
-          {/* ambient occlusion: the walls darken toward the ground */}
-          <polygon points={pts([[x - a, y - h * 0.32], [x, y + b - h * 0.32], [x, y + b], [x - a, y]])} fill="rgba(0,0,0,0.1)" />
-          <polygon points={pts([[x, y + b - h * 0.32], [x + a, y - h * 0.32], [x + a, y], [x, y + b]])} fill="rgba(0,0,0,0.12)" />
-        </g>
-      )}
-      <polygon points={pts([[x, y - b - h], [x + a, y - h], [x, y + b - h], [x - a, y - h]])} fill={top ?? shade(c, 0.12)} />
-      {/* rim light along the lit front edges of the top */}
-      <polyline points={pts([[x - a + 1.2, y - h + 0.3], [x, y + b - h - 0.9], [x + a - 1.2, y - h + 0.3]])} fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth={1} />
-      <line x1={x - a} y1={y - h + 0.8} x2={x - a} y2={y - 0.8} stroke="rgba(255,255,255,0.28)" strokeWidth={1} />
+      <polygon points={L} fill={shade(c, -0.08)} />
+      <polygon points={R} fill={shade(c, -0.32)} />
+      <g stroke="none">
+        <polygon points={L} fill="url(#ak-faceL)" />
+        <polygon points={R} fill="url(#ak-faceR)" />
+      </g>
+      {courses}
+      <polygon points={T} fill={top ?? shade(c, 0.16)} />
+      <polygon points={T} fill="url(#ak-top)" stroke="none" />
+      {/* bevel light along the lit front edges */}
+      <polyline points={pts([[x - a + 1, y - h + 0.2], [x, y + b - h - 0.6], [x + a - 1, y - h + 0.2]])} fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth={0.9} />
+      <line x1={x} y1={y + b - h} x2={x} y2={y + b} stroke="rgba(255,255,255,0.22)" strokeWidth={0.8} />
       {children}
     </g>
   );
 }
 
 /** An upright cylinder standing on (x, y). */
-function Cyl({ x = 0, y = 0, r, h, c, cap = true }: { x?: number; y?: number; r: number; h: number; c: string; cap?: boolean }) {
+function Cyl({ x = 0, y = 0, r, h, c, cap = true, bands = 0 }: { x?: number; y?: number; r: number; h: number; c: string; cap?: boolean; bands?: number }) {
   const ry = r / 2;
+  const body = `M${x - r},${y - h} V${y} A${r},${ry} 0 0 0 ${x + r},${y} V${y - h} A${r},${ry} 0 0 1 ${x - r},${y - h} Z`;
   return (
     <g stroke={INK} strokeWidth={SW} strokeLinejoin="round">
-      <path d={`M${x - r},${y - h} V${y} A${r},${ry} 0 0 0 ${x + r},${y} V${y - h} Z`} fill={shade(c, -0.2)} />
-      <path d={`M${x - r * 0.55},${y - h} V${y + ry * 0.82} `} stroke="rgba(255,255,255,0.28)" strokeWidth={r * 0.35} fill="none" />
-      <path d={`M${x + r * 0.55},${y - h} V${y + ry * 0.82}`} stroke="rgba(0,0,0,0.22)" strokeWidth={r * 0.4} fill="none" />
-      {h > 8 && <path d={`M${x - r},${y - h * 0.3} V${y} A${r},${ry} 0 0 0 ${x + r},${y} V${y - h * 0.3} A${r},${ry} 0 0 1 ${x - r},${y - h * 0.3} Z`} fill="rgba(0,0,0,0.12)" stroke="none" />}
+      <path d={body} fill={shade(c, -0.12)} />
+      <path d={body} fill="url(#ak-cyl)" stroke="none" />
+      {Array.from({ length: bands }, (_, i) => {
+        const by = y - (h * (i + 1)) / (bands + 1);
+        return <path key={i} d={`M${x - r},${by} A${r},${ry} 0 0 0 ${x + r},${by}`} fill="none" stroke="rgba(30,20,12,0.35)" strokeWidth={0.8} />;
+      })}
       {cap && (
         <>
-          <ellipse cx={x} cy={y - h} rx={r} ry={ry} fill={shade(c, 0.12)} />
-          <path d={`M${x - r * 0.8},${y - h - ry * 0.35} A${r * 0.85},${ry * 0.7} 0 0 1 ${x + r * 0.3},${y - h - ry * 0.75}`} fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth={Math.max(0.8, r * 0.08)} strokeLinecap="round" />
+          <ellipse cx={x} cy={y - h} rx={r} ry={ry} fill={shade(c, 0.14)} />
+          <ellipse cx={x} cy={y - h} rx={r} ry={ry} fill="url(#ak-top)" stroke="none" />
         </>
       )}
     </g>
@@ -98,21 +127,29 @@ function Cyl({ x = 0, y = 0, r, h, c, cap = true }: { x?: number; y?: number; r:
 }
 
 function Cone({ x, y, r, h, c }: { x: number; y: number; r: number; h: number; c: string }) {
+  const d = `M${x - r},${y} L${x},${y - h} L${x + r},${y} A${r},${r / 2} 0 0 1 ${x - r},${y} Z`;
   return (
     <g stroke={INK} strokeWidth={SW} strokeLinejoin="round">
-      <path d={`M${x - r},${y} L${x},${y - h} L${x + r},${y} A${r},${r / 2} 0 0 1 ${x - r},${y} Z`} fill={c} />
-      <path d={`M${x},${y - h} L${x + r},${y} A${r},${r / 2} 0 0 1 ${x},${y + r / 2} Z`} fill="rgba(0,0,0,0.22)" stroke="none" />
-      <path d={`M${x - 0.6},${y - h + 2} L${x - r * 0.62},${y + r * 0.06}`} stroke="rgba(255,255,255,0.45)" strokeWidth={Math.max(1, r * 0.16)} strokeLinecap="round" />
+      <path d={d} fill={c} />
+      <path d={d} fill="url(#ak-cyl)" stroke="none" />
+      {/* tile courses */}
+      <path d={`M${x - r * 0.66},${y - h * 0.34} A${r * 0.66},${r * 0.33} 0 0 0 ${x + r * 0.66},${y - h * 0.34}`} fill="none" stroke="rgba(30,15,5,0.3)" strokeWidth={0.7} />
+      <path d={`M${x - r * 0.34},${y - h * 0.66} A${r * 0.34},${r * 0.17} 0 0 0 ${x + r * 0.34},${y - h * 0.66}`} fill="none" stroke="rgba(30,15,5,0.3)" strokeWidth={0.7} />
+      <circle cx={x} cy={y - h} r={Math.max(1.2, r * 0.14)} fill="url(#ak-gold)" stroke={INK} strokeWidth={0.6} />
     </g>
   );
 }
 
 function Shadow({ rx = 46, ry = 23, dx = 5 }: { rx?: number; ry?: number; dx?: number }) {
+  return <ellipse cx={dx} cy={4} rx={rx * 1.12} ry={ry * 1.12} fill="url(#ak-shadow)" />;
+}
+
+/** A soft glowing light (lamps, crystals, cores). */
+function Glow({ x, y, r, c, className }: { x: number; y: number; r: number; c: string; className?: string }) {
   return (
-    <g>
-      <ellipse cx={dx + 2} cy={5} rx={rx * 1.08} ry={ry * 1.08} fill="rgba(23,23,23,0.14)" />
-      <ellipse cx={dx} cy={4} rx={rx} ry={ry} fill="rgba(23,23,23,0.24)" />
-      <ellipse cx={dx - 2} cy={3} rx={rx * 0.78} ry={ry * 0.74} fill="rgba(23,23,23,0.1)" />
+    <g className={className}>
+      <circle cx={x} cy={y} r={r} fill={c} opacity={0.35} />
+      <circle cx={x} cy={y} r={r} fill="url(#ak-glow)" opacity={0.9} />
     </g>
   );
 }
@@ -121,45 +158,88 @@ const STONE = '#9a917c';
 
 // ------------------------------------------------------------------ buildings
 
+/** A hipped (pyramid) roof over a box top of half-width a centred at (x, y), apex lifted by h. */
+function HipRoof({ x = 0, y, a, h, c }: { x?: number; y: number; a: number; h: number; c: string }) {
+  const b = a / 2;
+  const apex: [number, number] = [x, y - h];
+  const L = pts([[x - a - 3, y + 1], [x, y + b + 2.5], apex]);
+  const R = pts([[x, y + b + 2.5], [x + a + 3, y + 1], apex]);
+  const rows = 4;
+  const tiles: ReactNode[] = [];
+  for (let i = 1; i < rows; i++) {
+    const f = i / rows;
+    const side = y + 1 - (h + 1) * f;
+    const front = y + b + 2.5 - (h + b + 1.5) * f;
+    tiles.push(<polyline key={i} points={pts([[x - (a + 3) * (1 - f), side], [x, front], [x + (a + 3) * (1 - f), side]])} fill="none" stroke="rgba(20,10,4,0.35)" strokeWidth={0.8} />);
+  }
+  return (
+    <g stroke={INK} strokeWidth={SW} strokeLinejoin="round">
+      <polygon points={L} fill={shade(c, 0.05)} />
+      <polygon points={R} fill={shade(c, -0.3)} />
+      <polygon points={L} fill="url(#ak-top)" stroke="none" />
+      <polygon points={R} fill="url(#ak-faceR)" stroke="none" />
+      {tiles}
+      <line x1={x} y1={y + b + 2.5} x2={apex[0]} y2={apex[1]} stroke="url(#ak-gold)" strokeWidth={2} />
+      <polyline points={pts([[x - a - 3, y + 1], [x, y + b + 2.5], [x + a + 3, y + 1]])} fill="none" stroke="url(#ak-gold)" strokeWidth={1.8} />
+    </g>
+  );
+}
+
 function Core({ level }: { level: number }) {
-  const wall = ['#d8cfb6', '#cfd3da', '#b9c0d6'][level - 1]!;
-  const roof = ['#c9a227', '#e0b400', '#ffcf1a'][level - 1]!;
+  const wall = ['#d9cdb0', '#d4d6dc', '#cfd2e6'][level - 1]!;
+  const roof = ['#a0522d', '#2f5fb8', '#6a2fb0'][level - 1]!;
+  const cone = ['#b5562e', '#2a54a8', '#5b28a0'][level - 1]!;
+  const gem = ['#ffd84a', '#5ee7ff', '#ff5ee8'][level - 1]!;
+  const tower = (tx: number, ty: number, h: number) => (
+    <g>
+      <Cyl x={tx} y={ty} r={8.5} h={h} c={wall} bands={2} />
+      {/* crenellations */}
+      {[-6, -2, 2, 6].map((d) => (
+        <rect key={d} x={tx + d - 1.6} y={ty - h - 3.4 + Math.abs(d) * 0.18} width={3.2} height={3.4} fill={shade(wall, d > 0 ? -0.25 : 0)} stroke={INK} strokeWidth={0.6} />
+      ))}
+      <Cone x={tx} y={ty - h - 1} r={10.5} h={17} c={cone} />
+      <rect x={tx - 1.6} y={ty - h * 0.55} width={3.2} height={5} rx={1.6} fill="#ffcf5a" stroke={INK} strokeWidth={0.6} />
+    </g>
+  );
   return (
     <>
-      <Shadow rx={48} ry={24} />
-      <Box a={46} h={8} c={STONE} />
-      <Cyl x={0} y={-23} r={8} h={40} c={wall} />
-      <Cone x={0} y={-63} r={10} h={14} c={roof} />
-      <Cyl x={-30} y={-8} r={8} h={38} c={wall} />
-      <Cone x={-30} y={-46} r={10} h={14} c={roof} />
-      <Cyl x={30} y={-8} r={8} h={38} c={wall} />
-      <Cone x={30} y={-46} r={10} h={14} c={roof} />
-      <Box y={-8} a={28} h={30} c={wall}>
-        {/* gate */}
-        <path d="M-20,-9 L-20,-20 Q-14,-30 -8,-14 L-8,-3 Z" fill="#3b2a1a" />
-        <path d="M10,-4 L10,-12 L18,-16 L18,-8 Z" fill="#2b3a8c" />
+      <Shadow rx={50} ry={25} />
+      {/* paved plinth with front steps */}
+      <Box a={47} h={9} c="#a59a84" top="#cbbf9f" bricks />
+      <Box y={17} a={11} h={5} c="#a59a84" top="#d6cba9" />
+      <Box y={21} a={8} h={2.5} c="#a59a84" top="#d6cba9" />
+      {tower(0, -26, 34)}
+      {/* the keep */}
+      <Box y={-9} a={29} h={30} c={wall} bricks>
+        {/* gate arch with wooden doors and gold trim */}
+        <path d="M-17,-7 L-17,-19 Q-12,-27 -6,-14 L-6,-2 Z" fill="#3e2716" />
+        <path d="M-17,-7 L-17,-19 Q-12,-27 -6,-14 L-6,-2" fill="none" stroke="url(#ak-gold)" strokeWidth={1.6} />
+        <line x1={-11.5} y1={-21} x2={-11.5} y2={-4.5} stroke="#24160c" strokeWidth={0.8} />
+        {/* lit windows */}
+        <path d="M-26,-23 L-22,-21 L-22,-27 L-26,-29 Z" fill="#ffcf5a" stroke={INK} strokeWidth={0.6} />
+        <path d="M8,-6 L12,-8 L12,-15 L8,-13 Z" fill="#ffcf5a" stroke={INK} strokeWidth={0.6} />
+        <path d="M18,-11 L22,-13 L22,-20 L18,-18 Z" fill="#ffcf5a" stroke={INK} strokeWidth={0.6} />
+        {/* hanging banner */}
+        <path d="M2,-12 L7,-14.5 L7,-1 L4.5,-3.5 L2,1.5 Z" fill={roof} stroke={INK} strokeWidth={0.7} />
+        <circle cx={4.5} cy={-8} r={1.4} fill="url(#ak-gold)" />
       </Box>
-      {/* battlement teeth on the front edges */}
-      {[-24, -16, -8].map((x) => (
-        <rect key={x} x={x - 2.5} y={-38 + (x + 28) / 2 - 4} width={5} height={5} fill={shade(wall, -0.1)} stroke={INK} strokeWidth={1} />
-      ))}
-      {[8, 16, 24].map((x) => (
-        <rect key={x} x={x - 2.5} y={-38 + (28 - x) / 2 - 4} width={5} height={5} fill={shade(wall, -0.3)} stroke={INK} strokeWidth={1} />
-      ))}
-      {/* energy dome */}
-      <path d="M-14,-38 A14,13 0 0 1 14,-38 A14,7 0 0 1 -14,-38 Z" fill="#fff500" stroke={INK} strokeWidth={SW} />
-      <ellipse cx={-4} cy={-46} rx={4} ry={3} fill="#fffdf2" opacity={0.8} />
-      {level >= 3 && <ellipse cx={0} cy={-38} rx={18} ry={9} fill="none" stroke="#ff6b4a" strokeWidth={2} className="sg-art-spin" />}
-      <line x1={0} y1={-51} x2={0} y2={-74} stroke={INK} strokeWidth={2} />
-      <circle cx={0} cy={-77} r={4} fill="#fff500" stroke={INK} strokeWidth={1.2} className="sg-art-pulse" />
-      <Cyl x={0} y={7} r={8} h={38} c={wall} />
-      <Cone x={0} y={-31} r={10} h={14} c={roof} />
+      <HipRoof y={-39} a={29} h={30} c={roof} />
+      {tower(-31, -9, 30)}
+      {tower(31, -9, 30)}
+      {/* the Omega crystal floats over the roof */}
+      <g className="sg-art-bob">
+        <Glow x={0} y={-80} r={14 + level * 2} c={gem} className="sg-art-pulse" />
+        <polygon points={pts([[0, -96], [7, -82], [0, -70], [-7, -82]])} fill={gem} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
+        <polygon points={pts([[0, -96], [7, -82], [0, -70]])} fill="rgba(0,0,0,0.22)" />
+        <polygon points={pts([[0, -96], [-7, -82], [-2, -82]])} fill="rgba(255,255,255,0.7)" />
+      </g>
+      {level >= 3 && <ellipse cx={0} cy={-80} rx={20} ry={7} fill="none" stroke="url(#ak-gold)" strokeWidth={1.8} className="sg-art-spin" />}
       {level >= 2 && (
         <>
-          <line x1={-30} y1={-60} x2={-30} y2={-72} stroke={INK} strokeWidth={1.4} />
-          <polygon points="-30,-72 -20,-69 -30,-65" fill="#ff2e2e" stroke={INK} strokeWidth={1} className="sg-art-flag" />
-          <line x1={30} y1={-60} x2={30} y2={-72} stroke={INK} strokeWidth={1.4} />
-          <polygon points="30,-72 40,-69 30,-65" fill="#ff2e2e" stroke={INK} strokeWidth={1} className="sg-art-flag" />
+          <line x1={-31} y1={-56} x2={-31} y2={-70} stroke={INK} strokeWidth={1.2} />
+          <path d="M-31,-70 Q-25,-72 -19,-68 Q-25,-66 -31,-64 Z" fill={roof} stroke={INK} strokeWidth={0.8} className="sg-art-flag" />
+          <line x1={31} y1={-56} x2={31} y2={-70} stroke={INK} strokeWidth={1.2} />
+          <path d="M31,-70 Q37,-72 43,-68 Q37,-66 31,-64 Z" fill={roof} stroke={INK} strokeWidth={0.8} className="sg-art-flag" />
         </>
       )}
     </>
@@ -205,17 +285,20 @@ function Cannon({ level, aim, firing, idle }: { level: number; aim: number; firi
       <g className={firing ? 'sg-art-recoil' : undefined}>
         {/* breech ball, tapered barrel, reinforcing rings, flared muzzle */}
         <circle cx={-4} cy={0} r={9} fill={barrel} stroke={INK} strokeWidth={SW} />
+        <circle cx={-4} cy={0} r={9} fill="url(#ak-ball)" />
         <path d="M-2,-9 L36,-6.5 L36,6.5 L-2,9 Z" fill={barrel} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
-        <path d="M0,-6 L34,-4.2" stroke="rgba(255,255,255,0.35)" strokeWidth={2.5} />
+        <path d="M-2,-9 L36,-6.5 L36,6.5 L-2,9 Z" fill="url(#ak-metal)" />
         <rect x={6} y={-9.5} width={4} height={19} rx={1} fill={band} stroke={INK} strokeWidth={1} />
         <rect x={22} y={-8} width={3.5} height={16} rx={1} fill={band} stroke={INK} strokeWidth={1} />
         <path d="M34,-8 L44,-10 L44,10 L34,8 Z" fill={shade(barrel, -0.15)} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
+        <path d="M34,-8 L44,-10 L44,10 L34,8 Z" fill="url(#ak-metal)" />
         <ellipse cx={44} cy={0} rx={3} ry={8} fill={INK} />
         {firing && (
           <g className="sg-art-flash">
-            <circle cx={54} cy={0} r={12} fill="#fff500" />
-            <circle cx={52} cy={0} r={6} fill="#fffdf2" />
-            <circle cx={66} cy={-4} r={5} fill="rgba(120,120,120,0.7)" />
+            <ellipse cx={56} cy={0} rx={18} ry={11} fill="url(#ak-fire)" />
+            <path d="M44,-3 L70,0 L44,3 Z" fill="#fffbe0" />
+            <circle cx={72} cy={-6} r={8} fill="url(#ak-smoke)" />
+            <circle cx={64} cy={6} r={6} fill="url(#ak-smoke)" />
           </g>
         )}
       </g>
@@ -334,24 +417,48 @@ function Wall({ level }: { level: number }) {
 }
 
 function Hangar({ level }: { level: number }) {
-  const wood = ['#a7713f', '#9a6a3c', '#7d8594'][level - 1]!;
-  const roof = ['#2e7d32', '#00c853', '#1b5e20'][level - 1]!;
+  const wood = ['#b07a45', '#a06e40', '#8d95a4'][level - 1]!;
+  const roof = ['#3f8f3a', '#2f9e5a', '#1f6e4a'][level - 1]!;
+  const ridgeL: [number, number] = [-16, -49];
+  const ridgeR: [number, number] = [16, -33];
+  const roofL = pts([[-35, -22], [-3, -6], ridgeR, ridgeL]);
+  const gable = pts([[-3, -6], [35, -24], ridgeR]);
   return (
     <>
-      <Shadow rx={44} ry={22} />
-      <Box a={42} h={5} c={STONE} />
-      <Box y={-5} a={32} h={18} c={wood}>
-        <path d="M-26,-14 L-20,-11 L-20,-17 L-26,-20 Z" fill="#fff500" opacity={0.8} />
-        <path d="M-14,-8 L-8,-5 L-8,-11 L-14,-14 Z" fill="#fff500" opacity={0.8} />
-        <path d="M9,1 L23,-6 L23,-17 Q16,-22 9,-10 Z" fill="#3b2a1a" />
+      <Shadow rx={46} ry={23} />
+      <Box a={43} h={6} c="#a59a84" top="#c9bc9a" bricks />
+      {/* stone footing, timber-framed walls */}
+      <Box y={-6} a={32} h={6} c="#9b9283" bricks />
+      <Box y={-12} a={32} h={13} c={wood}>
+        {/* timber frame */}
+        {[-30, -18, -6].map((x) => (
+          <line key={x} x1={x} y1={-12 + (x + 32) / 2 - 12.5} x2={x} y2={-12 + (x + 32) / 2 - 0.5} stroke="#4a2e16" strokeWidth={1.4} />
+        ))}
+        <polyline points={pts([[-32, -24.5], [0, -8.5]])} fill="none" stroke="#4a2e16" strokeWidth={1.4} />
+        <path d="M-27,-20 L-21,-17 L-21,-22 L-27,-25 Z" fill="#ffcf5a" stroke={INK} strokeWidth={0.6} />
+        <path d="M-15,-14 L-9,-11 L-9,-16 L-15,-19 Z" fill="#ffcf5a" stroke={INK} strokeWidth={0.6} />
+        {/* big double door on the right face */}
+        <path d="M8,-1 L24,-9 L24,-19 Q16,-24 8,-11 Z" fill="#3e2716" stroke={INK} strokeWidth={0.8} />
+        <line x1={16} y1={-5} x2={16} y2={-18} stroke="#24160c" strokeWidth={0.8} />
+        <path d="M8,-11 Q16,-24 24,-19" fill="none" stroke="url(#ak-gold)" strokeWidth={1.2} />
       </Box>
-      {/* gabled roof */}
-      <polygon points={pts([[-16, -47], [0, -39], [32, -23], [16, -31]])} fill={shade(roof, -0.35)} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
-      <polygon points={pts([[0, -7], [32, -23], [16, -31]])} fill={shade(wood, 0.08)} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
-      <polygon points={pts([[-32, -23], [0, -7], [16, -31], [-16, -47]])} fill={roof} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
-      {level === 3 && <line x1={-16} y1={-47} x2={16} y2={-31} stroke="#e0b400" strokeWidth={2.5} />}
-      <line x1={-16} y1={-47} x2={-16} y2={-68} stroke={INK} strokeWidth={1.6} />
-      <polygon points="-16,-68 -2,-64 -16,-60" fill="#ff2e2e" stroke={INK} strokeWidth={1} className="sg-art-flag" />
+      {/* gabled tile roof */}
+      <polygon points={gable} fill={shade(wood, 0.1)} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
+      <polygon points={gable} fill="url(#ak-faceR)" />
+      <circle cx={17} cy={-22} r={2.6} fill="#ffcf5a" stroke={INK} strokeWidth={0.6} />
+      <polygon points={roofL} fill={roof} stroke={INK} strokeWidth={SW} strokeLinejoin="round" />
+      <polygon points={roofL} fill="url(#ak-top)" />
+      {[0.25, 0.5, 0.75].map((f) => (
+        <line key={f} x1={-35 + 19 * f} y1={-22 - 27 * f} x2={-3 + 19 * f} y2={-6 - 27 * f} stroke="rgba(10,30,10,0.4)" strokeWidth={0.8} />
+      ))}
+      {[0.2, 0.4, 0.6, 0.8].map((f) => (
+        <line key={`v${f}`} x1={-35 + 32 * f} y1={-22 + 16 * f} x2={-16 + 32 * f} y2={-49 + 16 * f} stroke="rgba(10,30,10,0.25)" strokeWidth={0.6} />
+      ))}
+      <line x1={ridgeL[0]} y1={ridgeL[1]} x2={ridgeR[0]} y2={ridgeR[1]} stroke={level === 3 ? 'url(#ak-gold)' : shade(roof, -0.35)} strokeWidth={2.6} strokeLinecap="round" />
+      {/* crossed-swords banner */}
+      <line x1={-16} y1={-49} x2={-16} y2={-70} stroke={INK} strokeWidth={1.4} />
+      <path d="M-16,-70 Q-8,-72 -2,-67 Q-8,-64 -16,-61 Z" fill="#d8402f" stroke={INK} strokeWidth={0.8} className="sg-art-flag" />
+      <circle cx={-16} cy={-71} r={1.6} fill="url(#ak-gold)" />
     </>
   );
 }
@@ -648,6 +755,7 @@ export const BuildingArt = memo(function BuildingArt({
   title,
   icon = false,
 }: BuildingArtProps) {
+  ensureArtDefs();
   let body: ReactNode;
   if (down) body = kind === 'trap' || kind === 'airmine' ? <Crater fresh={fresh} /> : <Rubble big={kind === 'core'} fresh={fresh} />;
   else if (kind === 'mortar') body = <Mortar level={level} aim={aim} firing={firing} />;
@@ -685,6 +793,7 @@ export const BuildingArt = memo(function BuildingArt({
 // ------------------------------------------------------------------ troops (rigged, see troops.tsx)
 
 export const TroopArt = memo(function TroopArt({ kind, className = '' }: { kind: TroopKind; className?: string }) {
+  ensureArtDefs();
   const Art = TROOP_RIGS[kind];
   return (
     <svg viewBox={TROOP_VIEWBOX} className={`sg-tart ${className}`} aria-hidden="true">
@@ -700,40 +809,60 @@ export const DECO_VIEWBOX = '-25 -60 50 66';
 export const DECO_BELOW = 6 / 66;
 
 export const DecoArt = memo(function DecoArt({ kind }: { kind: DecoKind }) {
+  const blob = (cx: number, cy: number, r: number, c: string) => (
+    <g>
+      <circle cx={cx} cy={cy} r={r} fill={c} stroke={INK} strokeWidth={0.9} />
+      <circle cx={cx} cy={cy} r={r} fill="url(#ak-ball)" />
+    </g>
+  );
   return (
     <svg viewBox={DECO_VIEWBOX} className="sg-deco" aria-hidden="true">
-      <ellipse cx={3} cy={1} rx={kind === 'rock' ? 15 : 13} ry={6} fill="rgba(23,23,23,0.25)" />
+      <ellipse cx={4} cy={1} rx={kind === 'rock' ? 17 : 15} ry={7} fill="url(#ak-shadow)" />
       {kind === 'tree' && (
         <>
-          <rect x={-3} y={-22} width={6} height={22} rx={2} fill="#6d4c41" stroke={INK} strokeWidth={1.2} />
-          <circle cx={0} cy={-34} r={15} fill="#43a047" stroke={INK} strokeWidth={1.3} />
-          <circle cx={-8} cy={-28} r={9} fill="#388e3c" stroke={INK} strokeWidth={1.1} />
-          <circle cx={8} cy={-26} r={8} fill="#2e7d32" stroke={INK} strokeWidth={1.1} />
-          <circle cx={-4} cy={-40} r={5} fill="#81c784" />
+          <path d="M-3,0 L-2,-22 L2,-22 L3,0 Z" fill="url(#ak-wood)" stroke={INK} strokeWidth={0.9} />
+          {blob(-8, -27, 10, '#3f8f3a')}
+          {blob(8, -26, 9.5, '#2f7d32')}
+          {blob(0, -36, 13, '#4caf50')}
+          {blob(-5, -42, 7, '#66bb6a')}
+          <circle cx={4} cy={-30} r={1.6} fill="#ffb74d" />
+          <circle cx={-7} cy={-24} r={1.4} fill="#ff8a65" />
         </>
       )}
       {kind === 'pine' && (
         <>
-          <rect x={-2.5} y={-12} width={5} height={12} fill="#5d4037" stroke={INK} strokeWidth={1.1} />
-          <polygon points="0,-56 14,-30 -14,-30" fill="#2e7d32" stroke={INK} strokeWidth={1.2} strokeLinejoin="round" />
-          <polygon points="0,-42 17,-12 -17,-12" fill="#388e3c" stroke={INK} strokeWidth={1.2} strokeLinejoin="round" />
-          <polygon points="0,-42 17,-12 0,-12" fill="rgba(0,0,0,0.18)" />
+          <rect x={-2.5} y={-12} width={5} height={12} fill="url(#ak-wood)" stroke={INK} strokeWidth={0.9} />
+          {[
+            [-12, 17, '#2e7d32'],
+            [-27, 14, '#388e3c'],
+            [-40, 10, '#43a047'],
+          ].map(([y, w, c], i) => (
+            <g key={i}>
+              <polygon points={`0,${(y as number) - 18} ${w},${y} ${-(w as number)},${y}`} fill={c as string} stroke={INK} strokeWidth={0.9} strokeLinejoin="round" />
+              <polygon points={`0,${(y as number) - 18} ${w},${y} 0,${y}`} fill="rgba(0,0,0,0.2)" />
+              <polygon points={`0,${(y as number) - 18} ${-(w as number)},${y} ${-(w as number) * 0.4},${y}`} fill="rgba(255,255,255,0.14)" />
+              <path d={`M${-(w as number)},${y} q${w},4 ${(w as number) * 2},0`} fill="none" stroke="rgba(0,40,0,0.35)" strokeWidth={0.8} />
+            </g>
+          ))}
+          <circle cx={0} cy={-58} r={1.4} fill="#e8f5e9" />
         </>
       )}
       {kind === 'rock' && (
         <>
-          <polygon points="-15,0 -12,-12 -2,-18 10,-14 15,-3 8,3 -8,3" fill="#9e9e9e" stroke={INK} strokeWidth={1.3} strokeLinejoin="round" />
-          <polygon points="-2,-18 10,-14 15,-3 4,-6" fill="#757575" />
-          <polygon points="-12,-12 -2,-18 -4,-9" fill="#bdbdbd" />
+          <polygon points="-15,0 -12,-12 -2,-18 10,-14 15,-3 8,3 -8,3" fill="#a3a09a" stroke={INK} strokeWidth={1} strokeLinejoin="round" />
+          <polygon points="-15,0 -12,-12 -2,-18 10,-14 15,-3 8,3 -8,3" fill="url(#ak-ball)" />
+          <polygon points="-2,-18 10,-14 15,-3 4,-6" fill="rgba(0,0,0,0.22)" />
+          <path d="M-10,-4 q4,-3 8,-1" stroke="#6f8f3a" strokeWidth={2.4} fill="none" strokeLinecap="round" />
         </>
       )}
       {kind === 'bush' && (
         <>
-          <circle cx={-6} cy={-7} r={8} fill="#558b2f" stroke={INK} strokeWidth={1.1} />
-          <circle cx={6} cy={-8} r={9} fill="#689f38" stroke={INK} strokeWidth={1.1} />
-          <circle cx={0} cy={-13} r={7} fill="#7cb342" stroke={INK} strokeWidth={1.1} />
-          <circle cx={4} cy={-10} r={1.6} fill="#ff2e2e" />
-          <circle cx={-5} cy={-9} r={1.6} fill="#ff2e2e" />
+          {blob(-6, -7, 8, '#4f8f2f')}
+          {blob(6, -8, 9, '#5fa03a')}
+          {blob(0, -13, 7, '#76b947')}
+          <circle cx={4} cy={-10} r={1.6} fill="#ff4f6d" />
+          <circle cx={-5} cy={-9} r={1.6} fill="#ff4f6d" />
+          <circle cx={1} cy={-16} r={1.4} fill="#fff3a0" />
         </>
       )}
     </svg>

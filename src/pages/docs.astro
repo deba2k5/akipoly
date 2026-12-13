@@ -4,6 +4,7 @@ import Head from '../components/rh/Head.astro';
 import Nav from '../components/rh/Nav.astro';
 import Footer from '../components/rh/Footer.astro';
 import { BuildingArt, TroopArt } from '../features/siege/art';
+import { ArtDefsHost } from '../features/siege/artDefs';
 import { BUILDINGS, TROOP_KINDS, UNITS, type BuildingKind } from '../../backend/src/shared/siege';
 
 const KINDS = Object.keys(BUILDINGS) as BuildingKind[];
@@ -31,6 +32,7 @@ const TOC = [
     <Head title="Akipoly guide: how to play" description="The full Akipoly guide: rooms, buy-ins, rounds, duels, crowns, troops, buildings and USDC payouts on Arc." />
   </head>
   <body>
+    <ArtDefsHost />
     <a class="skip-link" href="#main">Skip to content</a>
     <Nav />
     <main class="rh-guide" id="main">
