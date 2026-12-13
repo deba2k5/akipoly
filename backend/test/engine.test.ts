@@ -36,7 +36,7 @@ function toBattle(s: GameState, now = T0): GameState {
   return s;
 }
 
-/** Build a Hangar (Sun Regent pays ₡160) so the player can train. */
+/** Build a second Hangar (Sun Regent pays ₡160) for more army space. */
 const withHangar = (s: GameState, id: string) => act(s, id, { t: 'place', kind: 'hangar', x: 5, y: 19 }, T0);
 
 /** Let every timer run out until the phase changes. */
@@ -50,8 +50,12 @@ test('a new siege: starter base, credits, a build phase on a timer', () => {
   assert.equal(s.deadline, T0 + TIMERS.firstBuild);
   const a = s.players.a!;
   assert.equal(a.credits, START_CREDITS);
-  // Only the great hall stands at the start, in the middle of the field.
-  assert.deepEqual(a.base, [{ id: 1, kind: 'core', level: 1, x: 12, y: 12 }]);
+  // The great hall in the middle, plus one free Hangar so troops can be trained at once.
+  assert.deepEqual(a.base, [
+    { id: 1, kind: 'core', level: 1, x: 12, y: 12 },
+    { id: 2, kind: 'hangar', level: 1, x: 20, y: 20 },
+  ]);
+  assert.equal(capacity(a), 12);
   assert.equal(s.v, SIEGE_VERSION);
   assert.throws(() => newGame([{ id: 'a', name: 'A', hero: 'sun' }], T0), EngineError);
 });
@@ -87,18 +91,17 @@ test('building: placement rules, limits, upgrades gated by the core, selling', (
 
 test('training fills hangar space; untraining refunds', () => {
   let s = game();
-  assert.equal(capacity(s.players.a!), 0);
-  assert.throws(() => act(s, 'a', { t: 'train', unit: 'trooper', n: 1 }, T0), /hangar space/);
-  s = withHangar(s, 'a');
-  const a = s.players.a!;
-  assert.equal(capacity(a), 12);
+  // The free starter Hangar holds 12.
+  assert.equal(capacity(s.players.a!), 12);
   s = act(s, 'a', { t: 'train', unit: 'titan', n: 2 }, T0);
   s = act(s, 'a', { t: 'train', unit: 'ram', n: 1 }, T0);
   assert.equal(armySpace(s.players.a!.army), 12);
   assert.throws(() => act(s, 'a', { t: 'train', unit: 'trooper', n: 1 }, T0), /hangar space/);
+  s = withHangar(s, 'a');
+  assert.equal(capacity(s.players.a!), 24);
   s = act(s, 'a', { t: 'untrain', unit: 'titan', n: 1 }, T0);
   assert.equal(s.players.a!.credits, START_CREDITS - 160 - 120 - 50);
-  assert.equal(capacity({ base: s.players.a!.base, hero: 'micro' }), 17);
+  assert.equal(capacity({ base: s.players.a!.base, hero: 'micro' }), 29);
 });
 
 test('all ready → battle; two players raid each other at the same time', () => {
@@ -141,7 +144,7 @@ test('drops: open ground only, from the army, hero once, stamped with the raid c
   // Right next to Ben's core (12..15): not allowed. Open ground inside the base is fine.
   assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 11, y: 13, n: 1 }, T0 + 1000), /open ground/);
   assert.throws(() => act(s, 'a', { t: 'drop', unit: 'trooper', x: 28, y: 3, n: 1 }, T0 + 1000), /open ground/);
-  assert.ok(canDrop(s.raids[0]!.base, 22, 22));
+  assert.ok(canDrop(s.raids[0]!.base, 25, 25));
   assert.throws(() => act(s, 'a', { t: 'drop', unit: 'ranger', x: 0, y: 0, n: 1 }, T0 + 1000), /left/);
   s = act(s, 'a', { t: 'drop', unit: 'trooper', x: 0, y: 3, n: 3 }, T0 + 1000 + 25 * TICK_MS);
   const raid = s.raids.find((r) => r.attacker === 'a')!;
@@ -357,7 +360,6 @@ test('Prism Beam burns hotter the longer it holds a target, and unlocks at core 
 
 test('the new troops can be trained and dropped', () => {
   let s = withHangar(withHangar(game(), 'a'), 'b');
-  s = act(s, 'a', { t: 'place', kind: 'hangar', x: 9, y: 19 }, T0);
   for (const unit of ['looter', 'medic', 'wasp'] as const) s = act(s, 'a', { t: 'train', unit, n: 1 }, T0);
   assert.equal(armySpace(s.players.a!.army), 1 + 3 + 4);
   s = toBattle(s, T0);

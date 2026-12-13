@@ -273,8 +273,10 @@ function starterBase(): { base: Building[]; nextId: number } {
   const add = (kind: BuildingKind, x: number, y: number, level = 1) => {
     base.push({ id: id++, kind, level, x, y });
   };
-  // Only the great hall stands at the start, right in the middle. Everything else is bought and built.
+  // The great hall stands in the middle, with one free Hangar so troops can be
+  // trained from the very first build. Everything else is bought and built.
   add('core', 12, 12);
+  add('hangar', 20, 20);
   return { base, nextId: id };
 }
 
@@ -326,7 +328,7 @@ export function newGame(seats: { id: string; name: string; hero: HeroId }[], now
     log: [],
     logSeq: 0,
   };
-  log(s, 'info', `Round 1 of ${GAME_ROUNDS}: build your base and train an army. Raids start when the timer runs out.`);
+  log(s, 'info', `Round 1 of ${GAME_ROUNDS}: 45 seconds to build your base and train an army in your Hangar. Raids start when the timer runs out.`);
   return s;
 }
 

@@ -2885,3 +2885,112 @@ html:has(.dd.sg), body:has(.dd.sg) { overflow: hidden; }
   .tp-torso, .tp-head, .tp-plume, .tp-hover, .tp-fly,
   .sg-walking [class^='tp-'], .sg-attacking [class^='tp-'] { animation: none !important; }
 }
+
+/* ---------------- build panel: training is easy to find ---------------- */
+/* `clip` (not hidden) keeps the panel from becoming a scroll container, so the tab bar can stick. */
+.dd.sg .sg-panel { overflow: clip; }
+/* Nothing in the panel may be squeezed: the column scrolls instead. */
+.dd.sg .sg-panel > * { flex-shrink: 0; }
+.sg-tabs--main {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: 0 -2px;
+  border-width: 3px;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 4px 0 var(--dd-ink);
+}
+.sg-tabs--main button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 6px;
+  font-size: 0.8rem;
+}
+.sg-tabs--main button:not(.on):hover { background: #fff9b0; }
+.sg-tabs__badge {
+  padding: 1px 6px;
+  border: 2px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  line-height: 1.2;
+}
+.sg-purse__army {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 5px 7px;
+  border: 2px solid var(--dd-ink);
+  background: #c9f7a8;
+  font: inherit;
+  text-align: left;
+  color: #171717;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--dd-ink);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.sg-purse__army:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--dd-ink); }
+.sg-purse__army.on { background: var(--dd-ink); color: var(--dd-yellow); }
+.sg-purse__army span {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.sg-purse__army strong {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 400;
+  line-height: 1;
+}
+.sg-trainbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 3px solid var(--dd-ink);
+  border-radius: 12px;
+  background: #ff6b4a;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 4px 0 var(--dd-ink);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.sg-trainbar:hover { transform: translateY(-2px); box-shadow: 0 6px 0 var(--dd-ink); }
+.sg-trainbar:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--dd-ink); }
+.sg-trainbar__icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border: 2px solid var(--dd-ink);
+  border-radius: 50%;
+  background: var(--dd-yellow);
+  color: var(--dd-ink);
+  font-size: 1.05rem;
+}
+.sg-trainbar__text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.sg-trainbar__text strong {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 400;
+  line-height: 1;
+  text-shadow: 1px 1px 0 var(--dd-ink);
+}
+.sg-trainbar__text small { font-size: 0.72rem; font-weight: 700; opacity: 0.95; }
+.sg-trainbar__go { font-size: 1.3rem; font-weight: 900; }
+.sg-warn--act { display: flex; flex-direction: column; gap: 8px; }
+.sg-warn--act p { margin: 0; }
+.sg-army__hint { color: inherit; }
+@media (prefers-reduced-motion: reduce) {
+  .sg-trainbar, .sg-purse__army { transition: none; }
+}
+.sg-tabs--main button { white-space: nowrap; font-size: 0.74rem; letter-spacing: 0.04em; }
+/* Ready stays in reach however long the list is. */
+.dd.sg .sg-panel > .sg-ready { position: sticky; bottom: 0; z-index: 3; }

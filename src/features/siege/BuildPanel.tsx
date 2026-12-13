@@ -79,20 +79,25 @@ export default function BuildPanel({ board, me, tool, setTool, selected, setSele
           <span>next income</span>
           <strong>+{cr(incomeOf(me))}</strong>
         </div>
-        <div>
-          <span>army</span>
+        <button
+          type="button"
+          className={`sg-purse__army ${tab === 'army' ? 'on' : ''}`}
+          onClick={() => setTab('army')}
+          title="Train troops"
+        >
+          <span>army · train ▸</span>
           <strong>
             {used}/{cap}
           </strong>
-        </div>
+        </button>
       </div>
 
-      <div className="sg-tabs" role="tablist">
+      <div className="sg-tabs sg-tabs--main" role="tablist" aria-label="Build or train">
         <button type="button" role="tab" aria-selected={tab === 'base'} className={tab === 'base' ? 'on' : ''} onClick={() => setTab('base')}>
-          build
+          <span aria-hidden="true">⌂</span> build base
         </button>
         <button type="button" role="tab" aria-selected={tab === 'army'} className={tab === 'army' ? 'on' : ''} onClick={() => setTab('army')}>
-          train army
+          <span aria-hidden="true">⚔</span> train troops <b className="sg-tabs__badge">{used}/{cap}</b>
         </button>
       </div>
 
@@ -200,11 +205,42 @@ export default function BuildPanel({ board, me, tool, setTool, selected, setSele
               );
             })}
           </ul>
+          <button type="button" className="sg-trainbar" onClick={() => setTab('army')}>
+            <span className="sg-trainbar__icon" aria-hidden="true">⚔</span>
+            <span className="sg-trainbar__text">
+              <strong>train your army</strong>
+              <small>
+                {cap === 0 ? 'build a Hangar to house troops' : `${used}/${cap} army space used · ${cap - used} free`}
+              </small>
+            </span>
+            <span className="sg-trainbar__go" aria-hidden="true">▸</span>
+          </button>
           <p className="sg-fine">Omega Core level {cl} sets how many of each you can build and how far they upgrade. If your core falls in a raid, you lose the duel — wall it in.</p>
         </>
       )}
 
-      {tab === 'army' && cap === 0 && <p className="sg-warn">Build a Hangar first: it houses your army.</p>}
+      {tab === 'army' && cap === 0 && (
+        <div className="sg-warn sg-warn--act">
+          <p>Your army lives in Hangars. Build one to train troops.</p>
+          <button
+            type="button"
+            className="dd-btn dd-btn--go dd-btn--sm"
+            disabled={busy || me.credits < buildCost('hangar', 1, me.hero)}
+            onClick={() => {
+              setSelected(null);
+              setTool({ type: 'place', kind: 'hangar' });
+              setTab('base');
+            }}
+          >
+            build a hangar · {cr(buildCost('hangar', 1, me.hero))}
+          </button>
+        </div>
+      )}
+      {tab === 'army' && cap > 0 && (
+        <p className="sg-hint sg-army__hint">
+          Tap <b>+1</b> or <b>+5</b> to train. Troops stay in your Hangars until you drop them in the raid. {cap - used} space free.
+        </p>
+      )}
       {tab === 'army' && (
         <ul className="sg-army">
           {TROOP_KINDS.map((k) => {

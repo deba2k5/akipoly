@@ -35,7 +35,8 @@ export const TICK_MS = 100;
 export const BATTLE_TICKS = 450;
 
 export const TIMERS = {
-  firstBuild: 75_000,
+  /** Every build phase is 45 s, the first one included. */
+  firstBuild: 45_000,
   build: 45_000,
   /** The raid itself plus a moment for the last shots to land on screen. */
   battle: BATTLE_TICKS * TICK_MS + 1_500,
