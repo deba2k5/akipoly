@@ -9,6 +9,7 @@ import { startTreasuryWorker, stopTreasuryWorker } from './services/treasuryWork
 import { checkVrfSetup, roundsAddress } from './chain/vrf.js';
 import { attachWebSocket } from './ws/server.js';
 import { handleCardRoute } from './services/waitlistCards.js';
+import { startAi } from './services/ai.js';
 
 async function main() {
   const pending = await pendingMigrations().catch((err) => {
@@ -47,6 +48,7 @@ async function main() {
 
   const wss = attachWebSocket(server);
   startScheduler();
+  startAi();
   if (env.PAYOUT_WORKER) void startTreasuryWhenWired();
 
   server.listen(env.PORT, () => {

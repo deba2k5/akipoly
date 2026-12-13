@@ -10,7 +10,7 @@ import { careerFor, gameReview, upsertUser, vrfContracts } from '../db/views.js'
 import { verifyIdentityToken } from '../auth/privy.js';
 import { treasuryAddress } from '../chain/usdc.js';
 import { AppError, forbidden } from '../errors.js';
-import { createLobby, joinLobby, leaveLobby, pickHero, readyUp, unready } from '../services/lobby.js';
+import { createLobby, createPractice, joinLobby, leaveLobby, pickHero, readyUp, unready } from '../services/lobby.js';
 import { playAction } from '../services/game.js';
 import { leaderboardFor } from '../services/leaderboard.js';
 import { log } from '../log.js';
@@ -43,6 +43,11 @@ const handlers: { [T in Exclude<ClientMessage['type'], 'auth'>]: Handler<T> } = 
   'lobby.unwatch': async (s) => unwatchLobby(s),
   'lobby.create': async (s, m) => {
     const lobbyId = await createLobby(s.userId, m.name, m.displayName, BigInt(m.buyIn), m.hero ?? null);
+    await watchLobby(s, lobbyId);
+    return { lobbyId };
+  },
+  'lobby.practice': async (s, m) => {
+    const lobbyId = await createPractice(s.userId, m.displayName, m.hero ?? null, m.level);
     await watchLobby(s, lobbyId);
     return { lobbyId };
   },

@@ -71,7 +71,12 @@ async function lockGame(c: pg.PoolClient, gameId: string, skipLocked = false): P
 }
 
 /** Create the game for a lobby whose countdown finished. Lobby row must be locked. */
-export async function startGame(c: pg.PoolClient, lobbyId: string, buyIn: bigint): Promise<string | null> {
+export async function startGame(
+  c: pg.PoolClient,
+  lobbyId: string,
+  buyIn: bigint,
+  opts: { ai?: GameState['ai'] } = {},
+): Promise<string | null> {
   const players = (
     await c.query<{ user_id: string; display_name: string; hero: HeroId | null }>(
       `select user_id, display_name, hero from public.lobby_players where lobby_id = $1 and ready order by joined_at`,
@@ -94,6 +99,7 @@ export async function startGame(c: pg.PoolClient, lobbyId: string, buyIn: bigint
   const free = HERO_IDS.filter((h) => !taken.has(h));
   const seats = players.map((p) => ({ id: p.user_id, name: p.display_name, hero: p.hero ?? free.shift()! }));
   const state = newGame(seats, Date.now());
+  if (opts.ai) state.ai = opts.ai;
 
   const gameId = (
     await c.query<{ id: string }>(
@@ -183,6 +189,40 @@ export async function playAction(userId: string, gameId: string, action: Action)
     return game.lobby_id;
   });
   lobbyChanged(lobbyId);
+}
+
+/**
+ * The practice AI takes its turn: `turn` gets the locked, current state and
+ * returns the next one (or null to do nothing). Skipped if the game moved on
+ * from the round/phase the AI was planning for.
+ */
+export async function applyAiTurn(
+  gameId: string,
+  expect: { round: number; phase: GameState['phase'] },
+  turn: (state: GameState) => GameState | null,
+): Promise<boolean> {
+  const lobbyId = await withTx(async (c) => {
+    const game = await lockGame(c, gameId);
+    if (!game || game.status !== 'live' || !isSiege(game.state) || game.state.v !== SIEGE_VERSION) return null;
+    if (game.state.round !== expect.round || game.state.phase !== expect.phase) return null;
+    const next = turn(game.state);
+    if (!next) return null;
+    await save(c, game, game.state, next);
+    return game.lobby_id;
+  });
+  if (lobbyId) lobbyChanged(lobbyId);
+  return lobbyId !== null;
+}
+
+/** End a practice match early (the player left or started another). No money is involved. */
+export async function forfeitGame(c: pg.PoolClient, lobbyId: string): Promise<void> {
+  const id = (await c.query<{ id: string }>(`select id from public.games where lobby_id = $1 and status = 'live'`, [lobbyId])).rows[0]?.id;
+  const game = id ? await lockGame(c, id) : undefined;
+  if (!game || game.status !== 'live' || !isSiege(game.state)) {
+    await c.query(`update public.lobbies set status = 'finished', updated_at = now() where id = $1 and status <> 'finished'`, [lobbyId]);
+    return;
+  }
+  await save(c, game, game.state, abortGame(game.state), 0);
 }
 
 /** Scheduler: a game's phase timer ran out. Returns the lobby id if something changed. */

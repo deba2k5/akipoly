@@ -58,6 +58,9 @@ const schema = z.object({
   START_COUNTDOWN_MS: z.coerce.number().int().min(0).max(30000).default(3000),
   MAX_ROUNDS: z.coerce.number().int().min(1).max(500).default(50),
   /** Hard cap on open sockets; further upgrades get 503 (bounds memory). */
+  /** Groq API key for the practice AI's planning (server-only). Without it the AI uses its built-in planner. */
+  GROQ_API_KEY: z.string().min(10).optional(),
+  GROQ_MODEL: z.string().default('openai/gpt-oss-20b'),
   MAX_CONNECTIONS: z.coerce.number().int().min(10).max(100_000).default(2000),
 });
 

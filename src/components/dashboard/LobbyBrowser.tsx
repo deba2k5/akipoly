@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react';
 import { useGameSocket } from '../../features/game/GameSocket';
 import { formatUsdc, parseUsdc } from '../../lib/arc';
+import type { AiLevel, HeroId } from '../../../backend/src/shared/protocol';
+import { HEROES, HERO_IDS } from '../../../backend/src/shared/siege';
+
+const LEVELS: { id: AiLevel; label: string; note: string }[] = [
+  { id: 'easy', label: 'easy', note: 'raids head-on, no tricks' },
+  { id: 'normal', label: 'normal', note: 'scouts your base for the weak side' },
+  { id: 'hard', label: 'hard', note: 'tests every angle before it strikes' },
+];
 
 interface Props {
   onOpen: (lobbyId: string) => void;
 }
 
-type Pending = { type: 'create' } | { type: 'join'; lobbyId: string };
+type Pending = { type: 'create' } | { type: 'join'; lobbyId: string } | { type: 'ai' };
 
 /** Accepts a bare room code, an invite link (`/play?room=…`) or any URL ending in the code. */
 function extractRoomCode(raw: string): string {
@@ -30,6 +38,8 @@ export default function LobbyBrowser({ onOpen }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [aiLevel, setAiLevel] = useState<AiLevel>('normal');
+  const [aiHero, setAiHero] = useState<HeroId>('forge');
 
   const ready = status === 'ready';
   const buyInUnits = parseUsdc(buyIn);
@@ -67,6 +77,15 @@ export default function LobbyBrowser({ onOpen }: Props) {
         setName('');
         setPendingAction(null);
         onOpen(res.lobbyId);
+      } else if (pendingAction.type === 'ai') {
+        const res = await request<{ lobbyId: string }>({
+          type: 'lobby.practice',
+          displayName: clean,
+          hero: aiHero,
+          level: aiLevel,
+        });
+        setPendingAction(null);
+        onOpen(res.lobbyId);
       } else {
         await request({ type: 'lobby.join', lobbyId: pendingAction.lobbyId, displayName: clean });
         setPendingAction(null);
@@ -97,7 +116,8 @@ export default function LobbyBrowser({ onOpen }: Props) {
     setPendingAction({ type: 'join', lobbyId: code });
   };
 
-  const modalTitle = pendingAction?.type === 'create' ? 'name your seat.' : 'who are you?';
+  const modalTitle =
+    pendingAction?.type === 'create' ? 'name your seat.' : pendingAction?.type === 'ai' ? 'face the ai.' : 'who are you?';
 
   return (
     <div className="lobbies">
@@ -196,6 +216,51 @@ export default function LobbyBrowser({ onOpen }: Props) {
             <p className="hub__fine">or pick an open room below.</p>
           </div>
         </form>
+
+        {/* ---------------- play vs ai ---------------- */}
+        <form
+          className="hub__card hub__card--ai"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setError(null);
+            setDisplayName('');
+            setPendingAction({ type: 'ai' });
+          }}
+        >
+          <div className="hub__head hub__head--ai">
+            <span className="hub__icon" aria-hidden="true">
+              ⚙
+            </span>
+            <h2 className="hub__title">play vs ai</h2>
+            <span className="hub__free">free</span>
+          </div>
+          <div className="hub__body">
+            <p className="hub__copy">
+              nobody around? raid our ai. it designs its own base and plans every raid. practice only: no buy-in, no pot.
+            </p>
+            <fieldset className="hub__field hub__levels">
+              <legend className="hub__label">difficulty</legend>
+              <div className="hub__seg" role="radiogroup" aria-label="AI difficulty">
+                {LEVELS.map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={aiLevel === l.id}
+                    className={`hub__segbtn ${aiLevel === l.id ? 'on' : ''}`}
+                    onClick={() => setAiLevel(l.id)}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+              <span className="hub__note">{LEVELS.find((l) => l.id === aiLevel)!.note}</span>
+            </fieldset>
+            <button type="submit" className="btn btn--lg hub__btn hub__btn--ai" disabled={!ready}>
+              start practice
+            </button>
+          </div>
+        </form>
       </div>
 
       {error && !pendingAction && (
@@ -264,7 +329,9 @@ export default function LobbyBrowser({ onOpen }: Props) {
             <h3 id="name-modal-title" className="name-modal__title">
               {modalTitle}
             </h3>
-            <p className="name-modal__copy">pick a display name for this room.</p>
+            <p className="name-modal__copy">
+              {pendingAction.type === 'ai' ? 'pick a display name and your hero for this match.' : 'pick a display name for this room.'}
+            </p>
             <input
               className="lobbies__input"
               autoFocus
@@ -279,6 +346,26 @@ export default function LobbyBrowser({ onOpen }: Props) {
               }}
               aria-label="Display name"
             />
+            {pendingAction.type === 'ai' && (
+              <label className="hub__field name-modal__hero">
+                <span className="hub__label">your hero</span>
+                <select
+                  className="lobbies__input"
+                  value={aiHero}
+                  onChange={(e) => setAiHero(e.target.value as HeroId)}
+                  aria-describedby="ai-hero-power"
+                >
+                  {HERO_IDS.map((id) => (
+                    <option key={id} value={id}>
+                      {HEROES[id].name}
+                    </option>
+                  ))}
+                </select>
+                <span id="ai-hero-power" className="hub__note">
+                  {HEROES[aiHero].power}
+                </span>
+              </label>
+            )}
             {error && (
               <p className="lobbies__error" role="alert">
                 {error}
@@ -294,7 +381,7 @@ export default function LobbyBrowser({ onOpen }: Props) {
                 onClick={() => void commitName()}
                 disabled={busy || !displayName.trim()}
               >
-                {busy ? 'saving…' : 'take the seat'}
+                {busy ? (pendingAction.type === 'ai' ? 'starting…' : 'saving…') : pendingAction.type === 'ai' ? 'start the siege' : 'take the seat'}
               </button>
             </div>
           </div>

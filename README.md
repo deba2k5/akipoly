@@ -48,6 +48,16 @@ A match is **5 rounds**. Every round has two phases, and every player plays both
 4. **Crowns.** The deeper raid wins the duel and a crown. A tie on destruction goes to whoever got there faster. Felling the enemy's Omega Core wins outright. Raids also loot up to 20% of the defender's credits.
 5. **The pot.** After round 5, the player with the most crowns takes the USDC pot. Total destruction breaks ties, and a full tie splits the pot.
 
+### Play vs AI
+
+Nobody to play with? The **play vs AI** card starts a free practice match straight away against the Akipoly AI. Practice matches have no buy-in and no pot, and they don't appear in the public room list. There are three difficulty levels:
+
+- **Easy** follows its plan head-on.
+- **Normal** tests every side of your base and attacks the weakest one.
+- **Hard** also tries every raid style before it strikes.
+
+The AI uses [`openai/gpt-oss-20b`](https://console.groq.com/docs/model/openai/gpt-oss-20b) on [Groq](https://groq.com) as its strategist. Each round the model decides what to build, which army to train, and which side and style to raid with, and it posts a line of trash talk to the game log. The server turns that advice into legal moves: it places buildings on valid tiles and scores each candidate raid with the same battle simulation that decides the result. If the model is slow, rate-limited or unavailable, a built-in planner plays instead, so the AI always takes its turn.
+
 The battle is a **deterministic simulation** that runs in 100 ms ticks. The server scores every raid from the defender's base snapshot and the timestamped troop drops, so the result never depends on whose screen showed what.
 
 ## Heroes, troops and buildings
@@ -192,6 +202,7 @@ npm test                  # compile and run the Ganache test suite
 | `HOUSE_FEE_BPS`, `MIN_BUY_IN_USDC`, `MAX_BUY_IN_USDC` | Table economics.                                         |
 | `MAX_AUTO_PAYOUT_USDC`                      | Payouts above this are held for manual review.                     |
 | `ALLOWED_ORIGINS`, `MAX_CONNECTIONS`        | Which website origins may connect, and the total connection cap.  |
+| `GROQ_API_KEY`, `GROQ_MODEL`                | Optional. Groq key and model for the practice AI (default `openai/gpt-oss-20b`). |
 
 On both networks, USDC is the ERC-20 at `0x3600000000000000000000000000000000000000` (6 decimals).
 
@@ -206,7 +217,7 @@ Import the repository into Vercel, which detects Astro automatically. Set the we
 [`render.yaml`](render.yaml) is a Render Blueprint: it builds `backend/` with Docker and checks `/ready`.
 
 1. Create a Blueprint from this repository.
-2. Render will ask for the secrets (`DATABASE_URL`, `PRIVY_APP_ID`, `TREASURY_PRIVATE_KEY`).
+2. Render will ask for the secrets (`DATABASE_URL`, `PRIVY_APP_ID`, `TREASURY_PRIVATE_KEY`, and optionally `GROQ_API_KEY`).
 3. Add your website's URL to `ALLOWED_ORIGINS`.
 
 > **Note:** Render's free plan sleeps after 15 idle minutes, which drops matches in progress. Use a paid plan for real-money play.
@@ -237,6 +248,7 @@ akipoly/
 ├── backend/                  Game server
 │   ├── src/shared/           protocol (Zod) and siege definitions, shared with the website
 │   ├── src/domain/           pure, deterministic engine and battle simulation (unit tested)
+│   ├── src/ai/               practice AI: Groq client, prompts, build and raid planner
 │   ├── src/services/         lobbies, games, payouts, waitlist cards
 │   ├── src/chain/            USDC verification and treasury transactions
 │   ├── src/scheduler/        advances phases when their timers run out

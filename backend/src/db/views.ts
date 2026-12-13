@@ -75,7 +75,7 @@ export async function listLobbies(db: Db): Promise<LobbySummary[]> {
             coalesce(array_agg(p.user_id order by p.joined_at) filter (where p.user_id is not null), '{}') as player_ids
        from public.lobbies l
        left join public.lobby_players p on p.lobby_id = l.id
-      where l.status in ('waiting', 'starting', 'live')
+      where l.status in ('waiting', 'starting', 'live') and not l.practice
       group by l.id
       order by l.created_at desc
       limit 50`,
@@ -101,8 +101,9 @@ export async function lobbyView(db: Db, lobbyId: string): Promise<LobbyView | nu
     status: LobbyView['status'];
     starts_at: Date | null;
     game_id: string | null;
+    practice: boolean;
   }>(
-    `select l.id, l.name, l.owner_user_id, l.buy_in, l.max_players, l.status, l.starts_at, g.id as game_id
+    `select l.id, l.name, l.owner_user_id, l.buy_in, l.max_players, l.status, l.starts_at, g.id as game_id, l.practice
        from public.lobbies l left join public.games g on g.lobby_id = l.id
       where l.id = $1`,
     [lobbyId],
@@ -122,6 +123,7 @@ export async function lobbyView(db: Db, lobbyId: string): Promise<LobbyView | nu
     status: l.status,
     startsAt: iso(l.starts_at),
     gameId: l.game_id,
+    practice: l.practice,
     players: players.rows.map((p) => ({
       userId: p.user_id,
       displayName: p.display_name,

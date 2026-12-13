@@ -25,6 +25,9 @@ services:
         sync: false
       - key: PRIVY_APP_ID
         sync: false
+      # Optional: Groq key for the practice AI (falls back to the built-in planner without it).
+      - key: GROQ_API_KEY
+        sync: false
       # Plain settings.
       - key: NODE_ENV
         value: production

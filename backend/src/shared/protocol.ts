@@ -7,10 +7,10 @@
  */
 import { z } from 'zod';
 import { BUILDING_KINDS, GRID, HERO_IDS, MAX_DROP, TROOP_KINDS, type BuildingKind, type HeroId, type TroopKind } from './siege.js';
-import type { Action, GameState } from '../domain/engine.js';
+import type { Action, AiLevel, GameState } from '../domain/engine.js';
 
 export { BALL_MAX, BALL_MIN, MAX_PLAYERS } from './constants.js';
-export type { Action, GameState, HeroId };
+export type { Action, AiLevel, GameState, HeroId };
 
 /** Legacy high/low call; kept for old games in reviews. */
 export type Direction = 'higher' | 'lower';
@@ -56,6 +56,13 @@ export const clientMessageSchema = z.discriminatedUnion('type', [
     displayName,
     buyIn: baseUnits,
     hero: hero.optional(),
+  }),
+  z.object({
+    type: z.literal('lobby.practice'),
+    reqId,
+    displayName,
+    hero: hero.optional(),
+    level: z.enum(['easy', 'normal', 'hard']).default('normal'),
   }),
   z.object({ type: z.literal('lobby.join'), reqId, lobbyId: uuid, displayName, hero: hero.optional() }),
   z.object({ type: z.literal('lobby.hero'), reqId, lobbyId: uuid, hero }),
@@ -104,6 +111,8 @@ export interface LobbyView {
   /** ISO time the game starts once everyone is ready. */
   startsAt: string | null;
   gameId: string | null;
+  /** Free practice match against the server's AI (no buy-in, no pot). */
+  practice: boolean;
   players: LobbyPlayerView[];
 }
 

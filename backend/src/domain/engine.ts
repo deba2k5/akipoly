@@ -127,7 +127,11 @@ export interface GameState {
   winners: string[] | null;
   log: LogLine[];
   logSeq: number;
+  /** Practice match: this seat is played by the server's AI. */
+  ai?: { id: string; level: AiLevel };
 }
+
+export type AiLevel = 'easy' | 'normal' | 'hard';
 
 export type Action =
   | { t: 'place'; kind: BuildingKind; x: number; y: number }
@@ -143,6 +147,11 @@ export type Action =
 
 const clone = <T>(v: T): T => structuredClone(v);
 const emptyArmy = (): Army => Object.fromEntries(TROOP_KINDS.map((k) => [k, 0])) as Army;
+
+/** Add a line to the game log (the AI uses this to talk). Mutates `s`. */
+export function addLog(s: GameState, kind: LogKind, text: string) {
+  log(s, kind, text);
+}
 
 function log(s: GameState, kind: LogKind, text: string) {
   s.logSeq += 1;

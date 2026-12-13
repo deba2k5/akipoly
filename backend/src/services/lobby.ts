@@ -14,9 +14,11 @@ import { incomingTransferTotal } from '../chain/usdc.js';
 import { AppError, badRequest, conflict, notFound } from '../errors.js';
 import { lobbiesChanged } from '../events.js';
 import { enqueuePayouts, recordTransfer } from './payouts.js';
-import { startGame } from './game.js';
+import { forfeitGame, startGame } from './game.js';
+import { AI_ID, AI_NAME } from '../ai/identity.js';
 import { MAX_PLAYERS } from '../shared/protocol.js';
-import type { HeroId } from '../shared/siege.js';
+import { HERO_IDS, type HeroId } from '../shared/siege.js';
+import type { AiLevel } from '../domain/engine.js';
 
 interface LobbyRow {
   id: string;
@@ -24,6 +26,7 @@ interface LobbyRow {
   buy_in: bigint;
   status: 'waiting' | 'starting' | 'live' | 'finished' | 'cancelled';
   max_players: number;
+  practice: boolean;
 }
 
 interface PlayerRow {
@@ -35,7 +38,7 @@ interface PlayerRow {
 async function lockLobby(c: pg.PoolClient, lobbyId: string): Promise<LobbyRow> {
   const lobby = (
     await c.query<LobbyRow>(
-      `select id, owner_user_id, buy_in, status, max_players from public.lobbies where id = $1 for update`,
+      `select id, owner_user_id, buy_in, status, max_players, practice from public.lobbies where id = $1 for update`,
       [lobbyId],
     )
   ).rows[0];
@@ -62,6 +65,7 @@ async function assertNotSeatedElsewhere(c: pg.PoolClient, userId: string, lobbyI
       where p.user_id = $1
         and l.id is distinct from $2::uuid
         and l.status in ('waiting', 'starting', 'live')
+        and not l.practice
         and not (l.status = 'live' and (gp.user_id is null or gp.eliminated_round is not null))
       limit 1`,
     [userId, lobbyId],
@@ -151,6 +155,11 @@ export async function joinLobby(
 export async function leaveLobby(userId: string, lobbyId: string): Promise<void> {
   await withTx(async (c) => {
     const lobby = await lockLobby(c, lobbyId);
+    // Leaving a practice match ends it (no money involved).
+    if (lobby.practice) {
+      if (lobby.status === 'live') await forfeitGame(c, lobbyId);
+      return;
+    }
     // Live or finished: nothing to undo. Leaving a live game = no more calls.
     if (lobby.status !== 'waiting' && lobby.status !== 'starting') return;
     const p = await player(c, lobbyId, userId);
@@ -202,6 +211,50 @@ export async function pickHero(userId: string, lobbyId: string, hero: HeroId): P
 }
 
 /**
+ * A free practice match against the server's AI: no buy-in, no pot, starts
+ * right away. Starting a new one ends any practice match still running.
+ */
+export async function createPractice(
+  userId: string,
+  displayName: string,
+  hero: HeroId | null,
+  level: AiLevel,
+): Promise<string> {
+  const id = await withTx(async (c) => {
+    const old = await c.query<{ id: string }>(
+      `select l.id from public.lobbies l join public.lobby_players p on p.lobby_id = l.id
+        where p.user_id = $1 and l.practice and l.status in ('waiting', 'starting', 'live')`,
+      [userId],
+    );
+    for (const o of old.rows) await forfeitGame(c, o.id);
+
+    await c.query(
+      `insert into public.app_users (privy_user_id, display_name) values ($1, $2) on conflict (privy_user_id) do nothing`,
+      [AI_ID, AI_NAME],
+    );
+    const lobbyId = (
+      await c.query<{ id: string }>(
+        `insert into public.lobbies (owner_user_id, name, buy_in, max_players, practice)
+         values ($1, $2, 0, 2, true) returning id`,
+        [userId, `Practice vs AI (${level})`],
+      )
+    ).rows[0]!.id;
+    const others = HERO_IDS.filter((h) => h !== hero);
+    const aiHero = others[Math.floor(Math.random() * others.length)]!;
+    await c.query(
+      `insert into public.lobby_players (lobby_id, user_id, display_name, hero, ready, joined_at)
+       values ($1, $2, $3, $4, true, now()), ($1, $5, $6, $7, true, now() + interval '1 millisecond')`,
+      [lobbyId, userId, displayName, hero, AI_ID, AI_NAME, aiHero],
+    );
+    const gameId = await startGame(c, lobbyId, 0n, { ai: { id: AI_ID, level } });
+    if (!gameId) throw conflict('could not start the practice match');
+    return lobbyId;
+  });
+  lobbiesChanged([id]);
+  return id;
+}
+
+/**
  * Ready = buy-in paid. Any valid payment that can't be used (wrong amount,
  * lobby gone or started, already ready) is recorded and refunded, never kept.
  */
@@ -215,7 +268,7 @@ export async function readyUp(userId: string, walletAddress: string | null, lobb
 
     const lobby = (
       await c.query<LobbyRow>(
-        `select id, owner_user_id, buy_in, status, max_players from public.lobbies where id = $1 for update`,
+        `select id, owner_user_id, buy_in, status, max_players, practice from public.lobbies where id = $1 for update`,
         [lobbyId],
       )
     ).rows[0];

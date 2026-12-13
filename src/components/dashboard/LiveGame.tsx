@@ -96,6 +96,7 @@ const PHASE_LABEL: Record<GameState['phase'], string> = {
 };
 
 function Victory({ board, meId, prize, onLeave }: { board: GameState; meId: string | null; prize: string; onLeave: () => void }) {
+  const practice = Boolean(board.ai);
   const winners = board.winners ?? [];
   const played = useRef(false);
   useEffect(() => {
@@ -113,12 +114,16 @@ function Victory({ board, meId, prize, onLeave }: { board: GameState; meId: stri
       </div>
       <p className="dd-victory__kicker">{winners.includes(meId ?? '') ? 'your base stands — you win' : 'the siege is over'}</p>
       <h3 className="dd-victory__title">
-        {winners.length ? `${winners.map((id) => board.players[id]!.name).join(' & ')} ${winners.length > 1 ? 'share the win' : 'wins'}` : 'no winner — pot shared'}
+        {winners.length
+          ? `${winners.map((id) => board.players[id]!.name).join(' & ')} ${winners.length > 1 ? 'share the win' : 'wins'}`
+          : practice
+            ? 'match ended early'
+            : 'no winner — pot shared'}
       </h3>
       <p className="dd-victory__sub">
         {winners.map((id) => `${'♛'.repeat(board.players[id]!.crowns)} ${board.players[id]!.crowns} crowns`).join(' · ')}
       </p>
-      <p className="dd-victory__prize">{prize} usdc</p>
+      <p className="dd-victory__prize">{practice ? 'practice match · no usdc at stake' : `${prize} usdc`}</p>
       <button type="button" className="dd-btn dd-btn--go dd-btn--xl" onClick={onLeave}>
         back to tables
       </button>
@@ -314,14 +319,28 @@ export function SiegeTable({ title, board, meId, clockOffset, pot, prize, ended,
             <dt>{PHASE_LABEL[board.phase]}</dt>
             <dd>{board.deadline !== null ? `${secsLeft}s` : '—'}</dd>
           </div>
-          <div className="dd-bar__pot">
-            <dt>pot</dt>
-            <dd>
-              {pot} <small>usdc</small>
-            </dd>
-          </div>
+          {board.ai ? (
+            <div className="dd-bar__pot dd-bar__pot--ai">
+              <dt>vs ai</dt>
+              <dd>
+                {board.ai.level} <small>practice</small>
+              </dd>
+            </div>
+          ) : (
+            <div className="dd-bar__pot">
+              <dt>pot</dt>
+              <dd>
+                {pot} <small>usdc</small>
+              </dd>
+            </div>
+          )}
         </dl>
         <div className="sg-bar__tools">
+          {board.ai && !ended && (
+            <button type="button" className="dd-btn dd-btn--ghost dd-btn--sm sg-railbtn" onClick={onLeave}>
+              quit
+            </button>
+          )}
           <button
             type="button"
             className={`dd-btn dd-btn--ghost dd-btn--sm dd-mute sg-railbtn ${railOpen ? 'on' : ''}`}
@@ -474,6 +493,13 @@ interface Props {
 
 export default function LiveGame({ lobby, game, onLeave }: Props) {
   const { clockOffset, request, toast } = useGameSocket();
+  // Leaving a practice match that is still running ends it on the server.
+  const leave = useCallback(() => {
+    if (lobby.practice && game.status === 'live' && game.board.phase !== 'over') {
+      void request({ type: 'lobby.leave', lobbyId: lobby.id }).catch(() => undefined);
+    }
+    onLeave();
+  }, [lobby.practice, lobby.id, game.status, game.board.phase, request, onLeave]);
   const board = game.board;
   const msLeft = useMsLeft(board.deadline, clockOffset);
   const [busy, setBusy] = useState(false);
@@ -509,7 +535,7 @@ export default function LiveGame({ lobby, game, onLeave }: Props) {
       msLeft={msLeft}
       busy={busy}
       play={play}
-      onLeave={onLeave}
+      onLeave={leave}
     />
   );
 }
