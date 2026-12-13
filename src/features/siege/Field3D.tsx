@@ -225,7 +225,10 @@ function BuildingSprite({
   const hurt = !down && !trap && b.hp !== undefined && b.maxHp !== undefined && b.hp < b.maxHp;
   const target = b.target != null && units ? units.get(b.target) : undefined;
   const aim = target ? aimAt(cx, cy, target.x, target.y) : DEFAULT_AIM;
-  const firing = !!target && b.cooldown !== undefined && def.cooldown !== undefined && b.cooldown >= def.cooldown - 1;
+  // Ticks since this defense last fired; the muzzle effects play for a few ticks after each shot.
+  const since = b.cooldown !== undefined && def.cooldown !== undefined ? def.cooldown - b.cooldown : 99;
+  const firing = !down && since >= 0 && since <= Math.min(6, (def.cooldown ?? 1) - 1);
+  const shot = tick - since;
   return (
     <div
       className={`sg-sprite sg-sprite--bld ${onClick ? 'sg-sprite--click' : ''} ${trap ? 'sg-sprite--trap' : ''} ${struck ? 'sg-struck' : ''}`}
@@ -245,6 +248,7 @@ function BuildingSprite({
         aim={aim}
         idle={!target && !down}
         firing={firing}
+        shot={shot}
         down={down}
         fresh={fresh}
         damaged={hurt && b.hp! < b.maxHp! / 2}
@@ -405,18 +409,34 @@ function ArrowShape({ len = 900, head = '#e8edf2', fletch = '#e53935', w = 60 }:
   );
 }
 
-function Burst({ x, y, r, age, fire = true }: { x: number; y: number; r: number; age: number; fire?: boolean }) {
-  const k = Math.min(1, (age + 1) / 3);
+function Burst({ x, y, r, age, fire = true, debris = false }: { x: number; y: number; r: number; age: number; fire?: boolean; debris?: boolean }) {
+  const span = 6;
+  const k = Math.min(1, (age + 1) / span);
   return (
     <g className="sg-burst">
-      {fire && <ellipse cx={x} cy={y - r * 0.2} rx={r * (0.6 + k * 0.6)} ry={r * (0.45 + k * 0.4)} fill="url(#ak-fire)" opacity={1.2 - k} />}
-      <circle cx={x - r * 0.4} cy={y - r * (0.4 + k * 0.5)} r={r * 0.5 * (0.6 + k)} fill="url(#ak-smoke)" opacity={1 - k * 0.6} />
-      <circle cx={x + r * 0.45} cy={y - r * (0.3 + k * 0.6)} r={r * 0.42 * (0.6 + k)} fill="url(#ak-smoke)" opacity={1 - k * 0.6} />
-      {[0, 60, 120, 180, 240, 300].map((a) => {
+      <ellipse cx={x} cy={y} rx={r * (0.4 + k * 1.5)} ry={r * (0.2 + k * 0.75)} fill="none" stroke="rgba(255,244,214,0.9)" strokeWidth={Math.max(0, r * 0.1 * (1 - k))} />
+      {fire && age < 1 && <circle cx={x} cy={y - r * 0.3} r={r * 0.9} fill="#fffbe0" opacity={0.9} />}
+      {fire && <ellipse cx={x} cy={y - r * 0.25} rx={r * (0.7 + k * 0.6)} ry={r * (0.55 + k * 0.45)} fill="url(#ak-fire)" opacity={Math.max(0, 1.25 - k * 1.4)} />}
+      <circle cx={x - r * 0.45} cy={y - r * (0.5 + k * 0.9)} r={r * 0.5 * (0.6 + k)} fill="url(#ak-smoke)" opacity={1 - k * 0.7} />
+      <circle cx={x + r * 0.5} cy={y - r * (0.4 + k * 1.1)} r={r * 0.45 * (0.6 + k)} fill="url(#ak-smoke)" opacity={1 - k * 0.7} />
+      <circle cx={x} cy={y - r * (0.7 + k * 1.4)} r={r * 0.4 * (0.6 + k)} fill="url(#ak-smoke)" opacity={0.9 - k * 0.7} />
+      {[20, 75, 130, 200, 260, 320].map((a, i) => {
         const rad = (a * Math.PI) / 180;
-        const d = r * (0.5 + k * 0.9);
-        return <circle key={a} cx={x + Math.cos(rad) * d} cy={y + Math.sin(rad) * d * 0.5 - k * r * 0.3} r={r * 0.07} fill="#ffd54a" opacity={1 - k} />;
+        const d = r * (0.4 + k * 1.2);
+        return <circle key={a} cx={x + Math.cos(rad) * d} cy={y + Math.sin(rad) * d * 0.5 - k * r * 0.4} r={r * 0.06} fill={i % 2 ? '#ffd54a' : '#ff8a3d'} opacity={1 - k} />;
       })}
+      {debris &&
+        [-150, -110, -70, -30, 15, 40].map((a, i) => {
+          const rad = (a * Math.PI) / 180;
+          const vx = Math.cos(rad) * r * 1.8;
+          const vy = Math.sin(rad) * r * 2.2;
+          const px = x + vx * k;
+          const py = y + vy * k + r * 2.4 * k * k;
+          const sz = r * (0.09 + (i % 3) * 0.03);
+          return (
+            <rect key={a} x={px - sz} y={py - sz} width={sz * 2} height={sz * 1.4} fill={i % 2 ? '#5d4a3a' : '#8a7f70'} stroke="#2a1d14" strokeWidth={sz * 0.25} transform={`rotate(${a + k * 360} ${px} ${py})`} opacity={1 - k * 0.6} />
+          );
+        })}
     </g>
   );
 }
@@ -504,7 +524,7 @@ function ShotMark({ s, age, shooter }: { s: Shot & { key: string }; age: number;
             <circle cx={bx} cy={y} r={220} fill="url(#ak-iron)" stroke="#2a1d14" strokeWidth={30} />
           </>
         ) : (
-          <Burst x={bx} y={by0} r={Math.max(500, s.splash)} age={age - 2} />
+          <Burst x={bx} y={by0} r={Math.max(500, s.splash)} age={age - 2} debris />
         )}
         {splash}
       </g>
@@ -523,7 +543,7 @@ function ShotMark({ s, age, shooter }: { s: Shot & { key: string }; age: number;
     return (
       <g className="sg-shot sg-shot--trap">
         <ellipse cx={to[0]} cy={to[1]} rx={s.splash * 1.414 * Math.min(1, (age + 1) / 3)} ry={s.splash * 0.707 * Math.min(1, (age + 1) / 3)} className="sg-blast" />
-        <Burst x={to[0]} y={to[1]} r={600} age={age} />
+        <Burst x={to[0]} y={to[1]} r={650} age={age} debris />
       </g>
     );
   }
@@ -653,7 +673,7 @@ function ShotMark({ s, age, shooter }: { s: Shot & { key: string }; age: number;
           </Flyer>
         </>
       )}
-      {landed && <Burst x={to[0]} y={to[1]} r={mortar ? 800 : 480} age={age - 2} />}
+      {landed && <Burst x={to[0]} y={to[1]} r={mortar ? 900 : 520} age={age - 2} debris />}
       {splash}
     </g>
   );
@@ -741,8 +761,22 @@ function Field3D({
     lastPct.current = pct;
     seenTick.current = tick;
   }
+  // Scorch marks where heavy shells land; they fade over a few seconds.
+  const scorches = useRef<{ key: string; x: number; y: number; r: number; tick: number }[]>([]);
+  const scorchTick = useRef(-1);
+  if (frame && tick !== scorchTick.current) {
+    for (const sh of frame.shots) {
+      if (tick - sh.tick !== 2 || !['mortar', 'cannon', 'bomb', 'trap'].includes(sh.by)) continue;
+      if (scorches.current.some((m) => m.key === sh.key)) continue;
+      const [sx, sy] = proj(sh.toX, sh.toY);
+      scorches.current.push({ key: sh.key, x: sx, y: sy, r: sh.by === 'mortar' || sh.by === 'bomb' ? 900 : sh.by === 'trap' ? 700 : 450, tick });
+    }
+    scorches.current = scorches.current.filter((m) => tick - m.tick < 40 && tick >= m.tick).slice(-30);
+    scorchTick.current = tick;
+  }
+  const heavyLanding = !!frame?.shots.some((sh) => (sh.by === 'mortar' || sh.by === 'bomb') && tick - sh.tick === 2);
   const banner = milestones.current && tick - milestones.current.tick < 22 ? milestones.current : null;
-  const shake = !quake && tick - lastFall < 3;
+  const shake = !quake && (tick - lastFall < 3 || heavyLanding);
 
   // ---------------------------------------------------------------- camera
   const zoomable = size === 'lg';
@@ -958,6 +992,17 @@ function Field3D({
         <div className="sg-sprites" ref={spritesRef}>
           {selDef?.range ? ring(selDef.range) : null}
           {selDef?.minRange ? ring(selDef.minRange, true) : null}
+          {frame && scorches.current.length > 0 && (
+            <svg className="sg-scorches" viewBox={`0 0 ${SPAN} ${SPAN / 2}`} preserveAspectRatio="none" aria-hidden="true">
+              {scorches.current.map((m) => (
+                <g key={m.key} opacity={Math.max(0, 1 - (tick - m.tick) / 40)}>
+                  <ellipse cx={m.x} cy={m.y} rx={m.r * 1.3} ry={m.r * 0.65} fill="rgba(40,24,12,0.45)" />
+                  <ellipse cx={m.x} cy={m.y} rx={m.r * 0.75} ry={m.r * 0.37} fill="rgba(20,12,6,0.55)" />
+                  {tick - m.tick < 14 && <ellipse cx={m.x} cy={m.y} rx={m.r * 0.45} ry={m.r * 0.22} fill="rgba(255,120,30,0.5)" opacity={1 - (tick - m.tick) / 14} />}
+                </g>
+              ))}
+            </svg>
+          )}
           <Scenery seed={seed} />
           {live.map((b) => (
             <BuildingSprite

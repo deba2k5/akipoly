@@ -10,7 +10,7 @@ export interface RaidFrame {
   shots: (Shot & { tick: number; key: string })[];
 }
 
-const SHOT_TICKS = 5;
+const SHOT_TICKS = 8;
 
 /** Stereo position of a field point: left edge of the diamond −0.7 … right edge +0.7. */
 const panAt = (x: number, y: number) => ((x - y) / (GRID * UNIT)) * 0.7;
